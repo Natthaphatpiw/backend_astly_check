@@ -1,7 +1,7 @@
 # Astly Check
 
 Inspection app for used phones and tablets (iOS, iPadOS, Android) and its backend.
-The approved plan, with the test method for every item and milestones M0–M9, is in `docs/plan.md` (Thai). Read the relevant section before starting a milestone.
+The approved plan, with the test method for every item and milestones M0–M10, is in `docs/plan.md` (Thai). Read the relevant section before starting a milestone.
 
 ## Layout
 
