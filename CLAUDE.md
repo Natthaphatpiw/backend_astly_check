@@ -23,6 +23,7 @@ The approved plan, with the test method for every item and milestones M0–M10, 
 - A result that could not be measured is NOT_TESTED, NOT_SUPPORTED or INCONCLUSIVE. Never a guessed PASS, and never a hardware FAIL for an environmental cause.
 - A PASS needs a reference profile for the model. Without one, report the raw values.
 - Secrets stay on the server. Nothing secret in `EXPO_PUBLIC_*`; the OpenAI key is never in the app.
+- Every server environment variable is listed in `apps/server/.env.example`; add it there when code starts reading one. Real values live in `apps/server/.env.local` and in Vercel, never in git.
 - The app never queries Supabase tables directly. It signs in anonymously and calls the API.
 - No emoji in UI text.
 - Expo, React Native and Next.js here are newer than most training data. Check the versioned docs before using an API; both `AGENTS.md` files say where.
@@ -37,6 +38,7 @@ Run from the repo root.
 - `npm run server` — Next.js dev server
 - `npm run mobile` — Metro dev server for the development build
 - `npm run ios --workspace apps/mobile`, `npm run android --workspace apps/mobile` — build and install the development build (needs Xcode or the Android SDK)
+- `npm run apk --workspace apps/mobile` — release APK for sideloading on Android phones, written to `builds/` (needs JDK 17 and the Android SDK)
 
 ## Verifying changes
 
