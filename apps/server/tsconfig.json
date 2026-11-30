@@ -30,5 +30,8 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  // Tests and the vitest config are left out here: `next build` type-checks everything this
+  // file includes, and on Vercel vitest (a devDependency of the repo root) is not installed.
+  // tsconfig.test.json checks them; `npm run typecheck` runs both.
+  "exclude": ["node_modules", "**/*.test.ts", "**/*.test.tsx", "vitest.config.mts", "lib/testing.ts"]
 }
