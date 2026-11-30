@@ -1,0 +1,151 @@
+{
+  "_comment": "Apps known to lock or manage phones. Read by packages/shared/src/rules.ts and by apps/mobile/app.config.ts, which lists every packageName in the Android manifest <queries> so the probe may ask whether it is installed. Each id was seen in a Google Play listing, AOSP, or a device-observation database (sysapps.bayton.org) on 30 Nov 2026. preinstalled: ships dormant on many phones, so it only counts once it is an active admin.",
+  "apps": [
+    {
+      "packageName": "com.samsung.android.kgclient",
+      "name": "Samsung Knox Guard (Device Services)",
+      "category": "oem_finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "com.android.devicelockcontroller",
+      "name": "Android Device Lock Controller",
+      "category": "finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "com.google.android.devicelockcontroller",
+      "name": "Google Device Lock Controller",
+      "category": "finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "com.google.android.apps.devicelock",
+      "name": "Google Device Lock Controller",
+      "category": "finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "com.payjoy.access",
+      "name": "PayJoy Access",
+      "category": "finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "com.trustonic.telecoms.standard.dlc",
+      "name": "Trustonic Telecoms Client",
+      "category": "finance_lock",
+      "preinstalled": true
+    },
+    {
+      "packageName": "th.co.sgcapital.lending",
+      "name": "SG Finance Plus",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "th.co.sgcapital.sgfinance",
+      "name": "SG Finance",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "co.th.kbjcapital.kashjoy",
+      "name": "Kashjoy easy (KB J Capital)",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "com.thunderfinfin.ufund",
+      "name": "UFUND",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "com.samsung.android.samsungsure",
+      "name": "Samsung Finance+",
+      "category": "oem_finance_lock"
+    },
+    {
+      "packageName": "com.promobitech.nuovo",
+      "name": "NuovoPay",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "com.datacultr.odyssey",
+      "name": "Datacultr Odyssey",
+      "category": "finance_lock"
+    },
+    {
+      "packageName": "com.google.android.apps.work.clouddpc",
+      "name": "Android Device Policy",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.microsoft.windowsintune.companyportal",
+      "name": "Microsoft Intune Company Portal",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.sds.emm.cloud.knox.samsung",
+      "name": "Samsung Knox Manage",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.hexnode.hexnodemdm",
+      "name": "Hexnode UEM",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.hexnode.mdm.work",
+      "name": "Hexnode For Work",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.promobitech.mobilock.pro",
+      "name": "Scalefusion (MobiLock)",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.miradore.client.v2",
+      "name": "Miradore",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.manageengine.mdm.android",
+      "name": "ManageEngine MDM",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.sand.airdroidbiz",
+      "name": "AirDroid Business",
+      "category": "mdm"
+    },
+    {
+      "packageName": "io.shoonya.shoonyadpc",
+      "name": "Esper",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.pdlp.pro.android.app",
+      "name": "TinyMDM",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.airwatch.androidagent",
+      "name": "Workspace ONE Intelligent Hub",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.fiberlink.maas360.android.control",
+      "name": "IBM MaaS360",
+      "category": "mdm"
+    },
+    {
+      "packageName": "net.soti.mobicontrol.androidwork",
+      "name": "SOTI MobiControl",
+      "category": "mdm"
+    },
+    {
+      "packageName": "com.nix",
+      "name": "42Gears SureMDM",
+      "category": "mdm"
+    }
+  ]
+}

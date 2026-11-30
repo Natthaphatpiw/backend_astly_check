@@ -109,6 +109,8 @@ enum AudioCaptureProbe {
         "inputSourceUsed": nullable(inputSourceUsed),
         "inputDevice": nullable(inputDevice),
         "outputDevice": nullable(outputDevice),
+        // iOS does not say which built-in microphone fed a recording.
+        "activeMicrophones": NSNull(),
         "error": nullable(error),
       ]
     }

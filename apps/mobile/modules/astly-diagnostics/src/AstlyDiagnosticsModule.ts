@@ -18,6 +18,7 @@ import type {
   CpuBenchmarkResult,
   DeviceInfo,
   DisplayInfo,
+  FoldState,
   GnssOptions,
   GnssResult,
   IntegritySignals,
@@ -68,7 +69,9 @@ declare class AstlyDiagnosticsNativeModule extends NativeModule<AstlyDiagnostics
   stopNfcReader(): Promise<void>;
 
   getIntegritySignals(): Promise<IntegritySignals>;
-  getLockSignals(): Promise<LockSignals>;
+  /** `packages`: the lock-app catalogue (LOCK_APP_PACKAGES); the result says which are installed. */
+  getLockSignals(packages: string[]): Promise<LockSignals>;
+  getFoldState(): Promise<FoldState>;
 
   getAudioRouting(): Promise<AudioRouting>;
   /** Sets the media stream volume to an absolute index (0..max). Unsupported on iOS. */

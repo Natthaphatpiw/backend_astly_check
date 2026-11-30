@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   analyzeFlatField,
+  analyzeFlatFieldStack,
   analyzeLoopback,
   analyzeMotion,
   analyzeTorch,
   analyzeVibration,
   correlate,
+  equivalentFocalLength,
   fft,
   frameStats,
   ifft,
@@ -197,6 +199,46 @@ describe('image analysis', () => {
     expect(spotted.largestSpotPx).toBeGreaterThan(15);
   });
 
+  it('keeps a spot that stays put and drops marks that move with the scene', () => {
+    // A lightly textured wall that slides 6 px per frame, with a mark on it and a defect on the sensor.
+    const rand = noise(11);
+    const shot = (shift: number, sensorSpot: boolean, grain = 0) =>
+      frame(160, 120, (x, y) => {
+        if (sensorSpot && Math.hypot(x - 100, y - 40) < 3) return 60;
+        if (Math.hypot(x - shift - 40, y - 70) < 3) return 70;
+        // Two wavelengths that never line up again within the frame, like the grain of a real wall.
+        const u = x - shift;
+        return 180 + 5 * Math.sin(u / 3) * Math.cos(y / 4) + 4 * Math.sin(u / 7.3 + y / 5.1) + grain * rand();
+      });
+    const moving = analyzeFlatFieldStack([0, 6, 12, 18, 24].map((shift) => shot(shift, true)));
+    expect(moving.moved).toBe(true);
+    expect(moving.movement).toBeGreaterThanOrEqual(12);
+    expect(moving.persistentSpots).toBe(1);
+    expect(moving.transientSpots).toBeGreaterThanOrEqual(1);
+
+    const clean = analyzeFlatFieldStack([0, 6, 12, 18, 24].map((shift) => shot(shift, false)));
+    expect(clean.moved).toBe(true);
+    expect(clean.persistentSpots).toBe(0);
+
+    // Held still, the mark on the wall cannot be told from a defect: both persist, nothing moved.
+    // Sensor noise changes every frame; that alone must not read as movement.
+    const still = analyzeFlatFieldStack([0, 0, 0, 0, 0].map((shift) => shot(shift, false, 14)));
+    expect(still.moved).toBe(false);
+    expect(still.movement).toBe(0);
+    expect(still.persistentSpots).toBe(1);
+
+    // A blank surface gives nothing to follow, so movement cannot be claimed either.
+    const blank = analyzeFlatFieldStack([0, 1, 2].map(() => frame(160, 120, () => 180 + 10 * rand())));
+    expect(blank.moved).toBe(false);
+  });
+
+  it('converts a focal length to its 35 mm equivalent from the sensor size', () => {
+    // 1/1.28-inch main sensor (about 9.8 × 7.4 mm) behind a 7.0 mm lens, and a small sensor behind a 7.0 mm tele.
+    expect(equivalentFocalLength(7.0, 9.8, 7.35)).toBeCloseTo(24.7, 0);
+    expect(equivalentFocalLength(7.0, 3.7, 2.8)).toBeGreaterThan(60);
+    expect(equivalentFocalLength(7.0, null, 2.8)).toBeNull();
+  });
+
   it('measures the torch as the brightness difference', () => {
     const t = analyzeTorch([
       { torch: false, meanLuma: 4 },
@@ -248,6 +290,19 @@ describe('sensors', () => {
     expect(result.gravityTurnDeg).toBeGreaterThan(100);
     expect(result.gravityErrorDeg!).toBeLessThan(3);
     expect(result.magneticErrorDeg!).toBeLessThan(3);
+  });
+
+  it('checks gravity during a turn around the vertical axis, where gravity does not move', () => {
+    // Phone flat on a table, spun 1 rad/s about z. A sound gyroscope predicts gravity stays put.
+    const rows = (rate: number[]) => Array.from({ length: 201 }, (_, i) => [i * 10, ...rate]);
+    const accel = { samples: records(rows([0, 0, 9.81])), valuesPerSample: 3 };
+    const flat = analyzeMotion({ samples: records(rows([0, 0, 1])), valuesPerSample: 3 }, accel, null);
+    expect(flat.rotationDeg).toBeGreaterThan(100);
+    expect(flat.gravityTurnDeg).toBeLessThan(1);
+    expect(flat.gravityErrorDeg!).toBeLessThan(2);
+    // A gyroscope that claims a turn about x while gravity stays put is wrong.
+    const wrongAxis = analyzeMotion({ samples: records(rows([1, 0, 0])), valuesPerSample: 3 }, accel, null);
+    expect(wrongAxis.gravityErrorDeg!).toBeGreaterThan(30);
   });
 
   it('disagrees when the gyroscope reads nothing while gravity turns', () => {

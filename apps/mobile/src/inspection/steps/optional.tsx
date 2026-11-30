@@ -1,20 +1,14 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, StyleSheet, TextInput, View } from 'react-native';
+import { PlugZap } from 'lucide-react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import {
-  evaluateChargingPort,
-  evaluateNfc,
-  evaluateSilentSwitch,
-  evaluateWirelessCharging,
-  luhnValid,
-  testName,
-} from '@astly/shared';
+import { evaluateChargingPort, evaluateNfc, evaluateSilentSwitch, evaluateWirelessCharging, testName } from '@astly/shared';
 
 import { diagnostics, type NfcTagEvent } from '../../../modules/astly-diagnostics';
 import { useLanguage, useT } from '../../i18n/language';
 import { Button, Card, StatusBadge, Text } from '../../ui/kit';
-import { fonts, useColors } from '../../ui/theme';
+import { useColors } from '../../ui/theme';
 import { openSystemSettings } from '../permissions';
 import { endSession, resultFrom, useSessionSnapshot, type SessionSnapshot } from '../session';
 import { StepLayout } from '../StepLayout';
@@ -70,11 +64,8 @@ function OptionCard({
 
 export function OptionalStep({ session, chrome, onDone }: StepProps) {
   const t = useT();
-  const colors = useColors();
   const snapshot = useSessionSnapshot(session);
   const [busy, setBusy] = useState<string | null>(null);
-  const [imei, setImei] = useState(session.imei ?? '');
-  const [imeiError, setImeiError] = useState(false);
   const nfcSub = useRef<{ remove: () => void } | null>(null);
   const battery = session.batteryAtStart;
 
@@ -96,6 +87,7 @@ export function OptionalStep({ session, chrome, onDone }: StepProps) {
         currentUa: found?.currentUa ?? null,
         voltageMv: found?.voltageMv ?? null,
         attempted: true,
+        manufacturer: session.device?.manufacturer ?? null,
       })
     );
     setBusy(null);
@@ -139,20 +131,11 @@ export function OptionalStep({ session, chrome, onDone }: StepProps) {
     setBusy(null);
   };
 
-  const saveImei = () => {
-    const digits = imei.replace(/\D/g, '');
-    if (digits.length === 15 && luhnValid(digits)) {
-      session.patch({ imei: digits });
-      setImeiError(false);
-    } else {
-      setImeiError(true);
-    }
-  };
-
   const features = session.device?.features;
   return (
     <StepLayout
       chrome={chrome}
+      icon={PlugZap}
       title={t('opt_title')}
       body={t('opt_body')}
       footer={<Button label={t('opt_finish')} disabled={busy != null} onPress={onDone} />}>
@@ -194,29 +177,6 @@ export function OptionalStep({ session, chrome, onDone }: StepProps) {
         </OptionCard>
       ) : null}
 
-      <Card>
-        <Text variant="heading">{t('opt_imei')}</Text>
-        <Text variant="small" muted>
-          {t('opt_imei_hint')}
-        </Text>
-        {session.platform === 'android' ? <Button label={t('opt_imei_dial')} kind="ghost" onPress={() => void Linking.openURL('tel:*%2306%23')} /> : null}
-        <TextInput
-          value={imei}
-          onChangeText={(value) => {
-            setImei(value.replace(/\D/g, '').slice(0, 15));
-            setImeiError(false);
-          }}
-          onBlur={saveImei}
-          onSubmitEditing={saveImei}
-          keyboardType="number-pad"
-          maxLength={15}
-          placeholder="35xxxxxxxxxxxxx"
-          placeholderTextColor={colors.muted}
-          style={[styles.input, fonts.mono, { color: colors.text, borderColor: imeiError ? colors.fail : colors.line, backgroundColor: colors.background }]}
-        />
-        {imeiError ? <Text color={colors.fail}>{t('opt_imei_invalid')}</Text> : null}
-        {snapshot.imei && !imeiError ? <Text color={colors.pass}>{t('opt_imei_saved')}</Text> : null}
-      </Card>
     </StepLayout>
   );
 }
@@ -244,7 +204,7 @@ export function FinishStep({ session, chrome }: StepProps) {
   const pending = snapshot.pending.map((label) => testName(taskTest[label] ?? label, language));
   return (
     <StepLayout chrome={chrome} title={t('finish_title')}>
-      <ActivityIndicator color={colors.accent} size="large" />
+      <ActivityIndicator color={colors.brand} size="large" />
       {pending.length ? (
         <Text muted>
           {t('finish_waiting')}: {pending.join(', ')}
@@ -258,5 +218,4 @@ const styles = StyleSheet.create({
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   pair: { flexDirection: 'row', gap: 10 },
   flex: { flex: 1 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 18, letterSpacing: 1 },
 });

@@ -1,36 +1,51 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { X, type LucideIcon } from 'lucide-react-native';
+import { createContext, use, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useT } from '../i18n/language';
 import type { StringKey } from '../i18n/strings';
-import { ProgressBar, Screen, Text } from '../ui/kit';
-import { useColors } from '../ui/theme';
+import { IconCircle, ProgressBar, Screen, Text } from '../ui/kit';
+import { space, useColors } from '../ui/theme';
 
 export type StepChrome = { index: number; total: number; phase: 0 | 1 | 2 | 3 };
 
-/** Header with the phase and progress, a scrolling body and pinned buttons. */
+/** Asks to leave the inspection; provided by the flow so every step shows the same way out. */
+export const StepExitContext = createContext<(() => void) | null>(null);
+
+/**
+ * The frame every step shares: where you are, one title, one explanation, the content, and the
+ * actions pinned at the bottom where the thumb is. The main action is always the first button.
+ */
 export function StepLayout({
   chrome,
   title,
   body,
+  icon,
   children,
   footer,
 }: {
   chrome: StepChrome;
   title: string;
   body?: string;
+  icon?: LucideIcon;
   children?: ReactNode;
   footer?: ReactNode;
 }) {
   const t = useT();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const exit = use(StepExitContext);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <Text variant="label" color={colors.accent}>
+          {exit ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('inspect_exit_confirm')} onPress={exit} hitSlop={10} style={styles.exit}>
+              <X size={22} color={colors.muted} />
+            </Pressable>
+          ) : null}
+          <Text variant="label" color={colors.brandStrong} style={{ flex: 1 }} numberOfLines={1}>
             {t(`phase_${chrome.phase}` as StringKey)}
           </Text>
           <Text variant="small" muted>
@@ -40,8 +55,13 @@ export function StepLayout({
         <ProgressBar value={(chrome.index + 1) / chrome.total} />
       </View>
       <Screen footer={footer}>
-        <Text variant="title">{title}</Text>
-        {body ? <Text muted>{body}</Text> : null}
+        {icon ? <IconCircle icon={icon} size={56} /> : null}
+        <View style={{ gap: space.sm }}>
+          <Text variant="title" accessibilityRole="header">
+            {title}
+          </Text>
+          {body ? <Text muted>{body}</Text> : null}
+        </View>
         {children}
       </Screen>
     </View>
@@ -49,6 +69,7 @@ export function StepLayout({
 }
 
 const styles = StyleSheet.create({
-  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 8 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  header: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.sm, gap: space.sm },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  exit: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
 });

@@ -128,8 +128,10 @@ export type MotionAnalysis = {
 /**
  * Integrates the gyroscope from the first sample and, every 100 ms, compares where gravity and
  * the magnetic field should be (initial vectors rotated by the integrated attitude) with where
- * the accelerometer and magnetometer put them. Only checkpoints where the vector has turned at
- * least `minTurnDeg` count, because a small turn says nothing about agreement.
+ * the accelerometer and magnetometer put them. A checkpoint counts when the vector has turned at
+ * least `minTurnDeg`, or when the gyroscope itself reports that much rotation: a turn around the
+ * vertical axis leaves gravity where it was, and the gyroscope must predict exactly that. Before
+ * either has turned, agreement says nothing.
  */
 export function analyzeMotion(
   gyro: SensorSamples,
@@ -181,13 +183,14 @@ export function analyzeMotion(
   for (let t = start + 200; t <= end - 50; t += 100) {
     while (a < attitudes.length - 1 && attitudes[a + 1].t <= t) a++;
     const attitude = qMul(q0Inverse, attitudes[a].q);
+    const rotated = (2 * Math.acos(Math.min(1, Math.abs(attitude[0]))) * 180) / Math.PI >= minTurnDeg;
     checkpoints++;
     if (g0) {
       const measured = averageAt(accel, t, 50);
       if (measured) {
         const turn = angleDeg(g0, measured);
         gravityTurn = Math.max(gravityTurn, turn);
-        if (turn >= minTurnDeg) gravityErrors.push(angleDeg(rotateInverse(attitude, g0), measured));
+        if (turn >= minTurnDeg || rotated) gravityErrors.push(angleDeg(rotateInverse(attitude, g0), measured));
       }
     }
     if (m0 && magnet) {
@@ -195,7 +198,7 @@ export function analyzeMotion(
       if (measured) {
         const turn = angleDeg(m0, measured);
         magneticTurn = Math.max(magneticTurn, turn);
-        if (turn >= minTurnDeg) magneticErrors.push(angleDeg(rotateInverse(attitude, m0), measured));
+        if (turn >= minTurnDeg || rotated) magneticErrors.push(angleDeg(rotateInverse(attitude, m0), measured));
       }
     }
   }

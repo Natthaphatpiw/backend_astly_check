@@ -1,7 +1,8 @@
+import lockApps from './lock-apps.json';
 import type { Confidence, Metrics, ResultSource, TestStatus } from './result';
 
 /**
- * Ruleset r1: the thresholds that turn measured values into a status. This is the only place
+ * Ruleset r2: the thresholds that turn measured values into a status. This is the only place
  * where a status is decided; the probes return raw values and the app and the server both call
  * these functions, so a report can be re-scored on the server with the same version.
  *
@@ -9,8 +10,18 @@ import type { Confidence, Metrics, ResultSource, TestStatus } from './result';
  * comes back corrupted). Checks whose normal range depends on the model (benchmark speed,
  * capacity against the spec, audio quality score) report raw values with reason "no_reference"
  * until per-model reference profiles exist.
+ *
+ * r2 (30 Nov 2026), from the first reports of real devices (Galaxy Z Fold4, vivo V2514):
+ * - Camera: uneven sharpness across one arbitrary scene no longer warns (it follows the scene,
+ *   not the lens), and dark spots only count when they stay put while the scene moves.
+ * - Gyroscope: judged against gravity at every checkpoint where it reports a rotation, so a
+ *   turn around the vertical axis no longer depends on an uncalibrated compass.
+ * - Compass: a field of plausible strength that turns with the phone passes; disagreement
+ *   with the gyroscope is reported as a calibration note.
+ * - Locks and ownership: split into finance lock, organisation management, SIM lock and the
+ *   inspector's account check.
  */
-export const RULESET_VERSION = 'r1-2026-11-30';
+export const RULESET_VERSION = 'r2-2026-11-30';
 
 export const THRESHOLDS = {
   os: { maxPatchAgeDays: 365 },
@@ -32,7 +43,7 @@ export const THRESHOLDS = {
   flashlight: { minDeltaLuma: 12, minRatio: 1.4, brightSceneLuma: 150 },
   accelerometer: { gravity: 9.80665, maxGravityError: 0.8, failGravityError: 3, maxRestStd: 0.3 },
   gyroscope: { maxRestBias: 0.08, maxRestStd: 0.1, minRotationDeg: 45, maxGravityErrorDeg: 15, maxMagneticErrorDeg: 25 },
-  magnetometer: { minFieldUt: 15, maxFieldUt: 80 },
+  magnetometer: { minFieldUt: 15, maxFieldUt: 80, minTurnDeg: 20 },
   barometer: { minHpa: 800, maxHpa: 1090 },
   light: { minStartLux: 10, dropFraction: 0.5 },
   touchscreen: { warnCoverage: 1, failCoverage: 0.95, minTouches: 2 },
@@ -40,11 +51,12 @@ export const THRESHOLDS = {
     minMeanLuma: 8,
     minSharpness: 15,
     minFocusRatio: 1.25,
-    minUniformity: 0.12,
     maxBackgroundVariation: 0.3,
-    maxSpots: 0,
+    /** More persistent blobs than this is a textured surface held still, not a lens. */
+    maxPlausibleSpots: 8,
     minFrameDifference: 0.05,
   },
+  charging: { samsungMilliampMax: 20_000 },
 } as const;
 
 export type Evaluation = {
@@ -281,8 +293,11 @@ export function evaluateDisplaySpec(input: {
   supportedRefreshRatesHz: number[];
   hdrTypes: string[];
   diagonalInches: number | null;
+  /** Which screen of a foldable was lit when the values were read; null on ordinary phones. */
+  foldScreen?: 'cover' | 'inner' | null;
 }): Evaluation {
   const metrics: Metrics = {
+    screen: input.foldScreen ?? null,
     resolution: `${input.widthPx} × ${input.heightPx}`,
     densityDpi: input.densityDpi,
     diagonalInches: round(input.diagonalInches, 1),
@@ -291,7 +306,7 @@ export function evaluateDisplaySpec(input: {
     hdr: input.hdrTypes.length ? input.hdrTypes.join(', ') : null,
   };
   // The panel reports these values itself; whether they match the model needs the catalogue.
-  return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'high', metrics, ['no_reference']);
+  return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'high', metrics, input.foldScreen ? ['no_reference', 'fold_one_screen_read'] : ['no_reference']);
 }
 
 export function evaluateBattery(input: {
@@ -320,7 +335,8 @@ export function evaluateBattery(input: {
     health: input.health,
     temperatureC: round(input.temperatureC, 1),
     voltageMv: input.voltageMv,
-    cycleCount: input.cycleCount,
+    // Several vendors answer 0 instead of leaving the value out; a used phone never has 0 cycles.
+    cycleCount: input.cycleCount != null && input.cycleCount > 0 ? input.cycleCount : null,
     estimatedCapacityMah: round(estimatedMah, 0),
     designCapacityMah: round(design, 0),
     capacityPercent: ratio == null ? null : round(ratio * 100, 0),
@@ -600,11 +616,13 @@ export function evaluateMicrophones(input: {
   error: string | null;
   /** Fallback: the user spoke; level rise over the background per channel, dB. */
   speechDeltaDb: number[] | null;
+  /** Recording mode that gave separate microphones, when the default one did not. */
+  source?: string | null;
 }): Evaluation {
   const t = THRESHOLDS.microphone;
   const channels = input.channels ?? [];
   const distinct = input.channelsIdentical ? channels.slice(0, 1) : channels;
-  const metrics: Metrics = { micsTested: distinct.length };
+  const metrics: Metrics = { micsTested: distinct.length, micSource: input.source ?? null };
   distinct.forEach((c, i) => {
     metrics[`mic${i + 1}SnrDb`] = round(c.snrDb, 1);
     metrics[`mic${i + 1}LevelDbfs`] = round(c.sweepDbfs, 1);
@@ -776,10 +794,12 @@ export function evaluateGyroscope(input: { present: boolean; rest: RestMeasureme
   if (motion.rotationDeg < t.minRotationDeg && (motion.gravityTurnDeg ?? 0) < t.minRotationDeg) {
     return evaluation('INCONCLUSIVE', 'INTERACTIVE', 'low', metrics, ['not_enough_motion']);
   }
+  // Gravity is the reference: the accelerometer needs no calibration, the compass does. The
+  // compass only decides when gravity could not be compared at all.
   const gravityOk = motion.gravityErrorDeg != null && motion.gravityErrorDeg <= t.maxGravityErrorDeg;
   const magneticOk = motion.magneticErrorDeg != null && motion.magneticErrorDeg <= t.maxMagneticErrorDeg;
   const gravityBad = motion.gravityErrorDeg != null && motion.gravityErrorDeg > t.maxGravityErrorDeg * 2;
-  if (gravityOk || magneticOk) {
+  if (gravityOk || (motion.gravityErrorDeg == null && magneticOk)) {
     return evaluation(drift ? 'WARNING' : 'PASS', 'INTERACTIVE', gravityOk ? 'high' : 'medium', metrics, drift ? ['gyro_drift'] : []);
   }
   if (gravityBad) return evaluation('FAIL', 'INTERACTIVE', 'medium', metrics, ['motion_inconsistent']);
@@ -813,8 +833,12 @@ export function evaluateMagnetometer(input: { present: boolean; rest: RestMeasur
   if (motion == null) {
     return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'low', metrics, fieldOk ? ['motion_test_not_done'] : ['field_out_of_range', 'motion_test_not_done']);
   }
-  if ((motion.magneticTurnDeg ?? 0) < 20) return evaluation('INCONCLUSIVE', 'INTERACTIVE', 'low', metrics, ['not_enough_motion']);
-  return evaluation('INCONCLUSIVE', 'INTERACTIVE', 'low', metrics, fieldOk ? ['motion_inconsistent'] : ['field_out_of_range']);
+  if ((motion.magneticTurnDeg ?? 0) < t.minTurnDeg) return evaluation('INCONCLUSIVE', 'INTERACTIVE', 'low', metrics, ['not_enough_motion']);
+  // The sensor works: the field has the Earth's strength and it turned with the phone. A heading
+  // that disagrees with the gyroscope is calibration or a magnet nearby (a case, a hinge), which
+  // the owner fixes by moving the phone in a figure of eight.
+  if (fieldOk) return evaluation('PASS', 'INTERACTIVE', 'medium', metrics, ['compass_needs_calibration']);
+  return evaluation('INCONCLUSIVE', 'INTERACTIVE', 'low', metrics, ['field_out_of_range']);
 }
 
 export function evaluateBarometer(input: { present: boolean; rest: RestMeasurement | null }): Evaluation {
@@ -839,7 +863,7 @@ export function evaluateProximity(input: {
   if (!input.present) return notSupported('INTERACTIVE', 'sensor_missing');
   const metrics: Metrics = { near: input.sawNear, farAgain: input.sawFarAgain };
   if (input.sawNear && input.sawFarAgain) return evaluation('PASS', 'INTERACTIVE', 'high', metrics);
-  if (input.sawNear) return evaluation('PASS', 'INTERACTIVE', 'medium', metrics);
+  if (input.sawNear) return evaluation('PASS', 'INTERACTIVE', 'medium', metrics, ['far_not_seen']);
   if (input.userSaysCovered) return evaluation('FAIL', 'INTERACTIVE', 'medium', metrics, ['not_detected_after_cover']);
   return notTested('INTERACTIVE', 'skipped', metrics);
 }
@@ -890,7 +914,9 @@ export function evaluateTouchscreen(input: {
   if (input.maxTouches < t.minTouches && !input.multiTouchSkipped) {
     return evaluation('WARNING', 'INTERACTIVE', 'medium', metrics, ['multitouch_not_detected']);
   }
-  return evaluation('PASS', 'INTERACTIVE', 'high', metrics, input.multiTouchSkipped ? ['multitouch_not_tested'] : []);
+  // Several fingers seen while painting the grid already prove multi-touch.
+  const multiTouchUnknown = input.multiTouchSkipped && input.maxTouches < t.minTouches;
+  return evaluation('PASS', 'INTERACTIVE', 'high', metrics, multiTouchUnknown ? ['multitouch_not_tested'] : []);
 }
 
 export function evaluateGhostTouch(input: { durationMs: number; touches: number; interrupted: boolean }): Evaluation {
@@ -967,14 +993,31 @@ export type LensMeasurement = {
   frameDifference: number | null;
   meanLuma: number | null;
   sharpness: number | null;
-  gridUniformity: number | null;
   /** Sharpness at each focus distance of the sweep; empty for fixed-focus lenses. */
   focusSweepSharpness: number[];
   focusControllable: boolean;
-  flatField: { meanLuma: number; backgroundVariation: number; spotCount: number; largestSpotPx: number } | null;
+  /**
+   * Frames of a plain surface taken while the phone moves. A mark on the surface moves with the
+   * scene; a defect of the sensor or lens stays at the same pixels.
+   */
+  flatField: {
+    meanLuma: number;
+    backgroundVariation: number;
+    frames: number;
+    /** The scene shifted between frames, so staying put means something. */
+    moved: boolean;
+    /** Dark blobs present at the same place in every frame. */
+    persistentSpots: number;
+    /** Dark blobs seen in some frames only: texture or marks on the surface. */
+    transientSpots: number;
+    largestSpotPx: number;
+  } | null;
   skipped: boolean;
   /** Opened as one lens of a logical multi-camera; vendors often refuse that to apps. */
   viaLogicalCamera: boolean;
+  /** Focal length as on a 35 mm camera, from the focal length and the sensor size. */
+  equivFocalMm?: number | null;
+  megapixels?: number | null;
 };
 
 export function evaluateCameraLens(m: LensMeasurement): Evaluation {
@@ -982,12 +1025,13 @@ export function evaluateCameraLens(m: LensMeasurement): Evaluation {
   const sweep = m.focusSweepSharpness.filter((v) => v > 0);
   const focusRatio = sweep.length >= 2 ? Math.max(...sweep) / Math.max(1e-6, Math.min(...sweep)) : null;
   const metrics: Metrics = {
+    equivFocalMm: round(m.equivFocalMm, 0),
+    megapixels: round(m.megapixels, 0),
     frames: m.framesReceived,
     brightness: round(m.meanLuma, 0),
     sharpness: round(m.sharpness, 0),
-    uniformity: round(m.gridUniformity, 2),
     focusRange: round(focusRatio, 2),
-    spots: m.flatField ? m.flatField.spotCount : null,
+    spots: m.flatField ? m.flatField.persistentSpots : null,
   };
   if (m.skipped && m.framesReceived === 0) return notTested('AUTOMATIC', 'skipped', metrics);
   if (m.openError === 'permission_denied') return notTested('AUTOMATIC', 'permission_denied', metrics);
@@ -998,26 +1042,29 @@ export function evaluateCameraLens(m: LensMeasurement): Evaluation {
   if (m.openError) return evaluation('FAIL', 'AUTOMATIC', 'medium', metrics, ['camera_open_failed']);
   if (m.framesReceived === 0) return evaluation('FAIL', 'AUTOMATIC', 'high', metrics, ['no_frames']);
 
-  const reasons: string[] = [];
+  const faults: string[] = [];
+  const notes: string[] = [];
   let fail = false;
   if (m.frameDifference != null && m.frameDifference < t.minFrameDifference && (m.meanLuma ?? 0) > t.minMeanLuma) {
-    reasons.push('frozen_stream');
+    faults.push('frozen_stream');
     fail = true;
   }
-  if ((m.meanLuma ?? 0) < t.minMeanLuma) reasons.push('too_dark');
-  if (m.sharpness != null && m.sharpness < t.minSharpness && (m.meanLuma ?? 0) >= t.minMeanLuma) reasons.push('blurry');
-  if (m.gridUniformity != null && m.gridUniformity < t.minUniformity && (m.sharpness ?? 0) >= t.minSharpness) {
-    reasons.push('uneven_sharpness');
+  if ((m.meanLuma ?? 0) < t.minMeanLuma) faults.push('too_dark');
+  if (m.sharpness != null && m.sharpness < t.minSharpness && (m.meanLuma ?? 0) >= t.minMeanLuma) faults.push('blurry');
+  if (m.focusControllable && focusRatio != null && focusRatio < t.minFocusRatio) faults.push('focus_not_changing');
+  const flat = m.flatField;
+  if (flat) {
+    if (flat.backgroundVariation > t.maxBackgroundVariation || flat.persistentSpots > t.maxPlausibleSpots) notes.push('surface_not_flat');
+    else if (flat.persistentSpots > 0 && flat.moved) faults.push('dark_spots');
+    // Without movement a mark on the wall and a defect of the lens look the same.
+    else if (flat.persistentSpots > 0) notes.push('spots_need_motion');
+  } else {
+    notes.push('spot_check_skipped');
   }
-  if (m.focusControllable && focusRatio != null && focusRatio < t.minFocusRatio) reasons.push('focus_not_changing');
-  if (m.flatField) {
-    if (m.flatField.backgroundVariation > t.maxBackgroundVariation) reasons.push('surface_not_flat');
-    else if (m.flatField.spotCount > t.maxSpots) reasons.push('dark_spots');
-  }
+  const reasons = [...faults, ...notes];
   if (fail) return evaluation('FAIL', 'AUTOMATIC', 'medium', metrics, reasons);
-  const faults = reasons.filter((r) => r !== 'surface_not_flat');
   if (faults.length) return evaluation('WARNING', 'AUTOMATIC', 'medium', metrics, reasons);
-  return evaluation('PASS', 'AUTOMATIC', m.flatField && !reasons.length ? 'high' : 'medium', metrics, reasons);
+  return evaluation('PASS', 'AUTOMATIC', flat && !notes.length ? 'high' : 'medium', metrics, reasons);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1030,10 +1077,14 @@ export function evaluateChargingPort(input: {
   currentUa: number | null;
   voltageMv: number | null;
   attempted: boolean;
+  manufacturer?: string | null;
 }): Evaluation {
+  // BatteryManager promises microamperes; Samsung devices answer in milliamperes.
+  const raw = input.currentUa == null ? null : Math.abs(input.currentUa);
+  const samsungMa = input.manufacturer?.toLowerCase() === 'samsung' && raw != null && raw < THRESHOLDS.charging.samsungMilliampMax;
   const metrics: Metrics = {
     plug: input.detectedPlug ?? input.pluggedAtStart,
-    currentMa: input.currentUa == null ? null : Math.round(Math.abs(input.currentUa) / 1000),
+    currentMa: raw == null ? null : Math.round(samsungMa ? raw : raw / 1000),
     voltageMv: input.voltageMv,
   };
   const wired = (p: string | null) => p === 'ac' || p === 'usb' || p === 'dock';
@@ -1052,35 +1103,146 @@ export function evaluateWirelessCharging(input: { detected: boolean; attempted: 
 
 // ---------------------------------------------------------------------------------------------
 // Locks and ownership: reported apart from the condition grade (docs/plan.md, section 5)
+//
+// What an app can see of a lock is a small part of what exists. These rules therefore only ever
+// turn a finding into a WARNING; finding nothing is INCONCLUSIVE with reason "no_lock_signal".
+// A PASS in this group comes from the inspector's confirmation or from an IMEI provider.
 // ---------------------------------------------------------------------------------------------
 
-export function evaluateLockSignals(input: {
+export type LockAppCategory = 'finance_lock' | 'oem_finance_lock' | 'mdm';
+
+/** An app known to lock or manage phones. `preinstalled` ones only count once they are active. */
+export type LockAppEntry = { packageName: string; name: string; category: LockAppCategory; preinstalled?: boolean };
+
+export const LOCK_APPS: readonly LockAppEntry[] = lockApps.apps as LockAppEntry[];
+
+/** Package names the mobile app declares in its manifest `<queries>` and asks the probe about. */
+export const LOCK_APP_PACKAGES: readonly string[] = LOCK_APPS.map((a) => a.packageName);
+
+export const KNOX_GUARD_PACKAGE = 'com.samsung.android.kgclient';
+
+const lockApp = (packageName: string): LockAppEntry | undefined => LOCK_APPS.find((a) => a.packageName === packageName);
+const isFinanceApp = (packageName: string): boolean => {
+  const category = lockApp(packageName)?.category;
+  return category === 'finance_lock' || category === 'oem_finance_lock';
+};
+
+export type DeviceAdminInput = { packageName: string; label: string | null; isDeviceOwner: boolean; isProfileOwner: boolean };
+export type InstalledLockApp = { packageName: string; label: string | null; enabled: boolean | null };
+
+const appName = (a: { packageName: string; label: string | null }): string => lockApp(a.packageName)?.name ?? a.label ?? a.packageName;
+const names = (list: { packageName: string; label: string | null }[]): string | null =>
+  list.length ? [...new Set(list.map(appName))].join(', ') : null;
+
+/** Samsung Knox Guard state as the bootloader and the system report it, lower case; null when unreadable. */
+export function knoxGuardState(vendorProps: Record<string, string>): string | null {
+  for (const key of ['knox.kg.state', 'ro.boot.kg.state', 'ro.boot.kg', 'vendor.knox.kg.state']) {
+    const value = vendorProps[key]?.trim();
+    if (value) return value.toLowerCase();
+  }
+  return null;
+}
+
+/** Installment and lender locks: Knox Guard, Android Device Lock, and known financing apps. */
+export function evaluateLockFinance(input: {
   supported: boolean;
-  activeAdmins: { packageName: string; label: string | null; isDeviceOwner: boolean; isProfileOwner: boolean }[];
+  activeAdmins: DeviceAdminInput[];
   kioskApps: string[] | null;
+  installedLockApps: InstalledLockApp[];
+  vendorProps: Record<string, string>;
+}): Evaluation {
+  const financeAdmins = input.activeAdmins.filter((a) => isFinanceApp(a.packageName));
+  // A preinstalled agent (Knox Guard ships on every Samsung) says nothing until it is active.
+  const financeInstalled = input.installedLockApps.filter((a) => isFinanceApp(a.packageName) && !lockApp(a.packageName)?.preinstalled);
+  const kg = knoxGuardState(input.vendorProps);
+  const metrics: Metrics = {
+    financeAdmins: names(financeAdmins),
+    lenderApps: names(financeInstalled),
+    kioskApps: input.kioskApps && input.kioskApps.length ? input.kioskApps.join(', ') : null,
+    knoxGuardState: kg,
+  };
+  if (!input.supported) return notSupported('AUTOMATIC', 'not_readable_on_platform', metrics);
+  const reasons: string[] = [];
+  const notes: string[] = [];
+  const knoxAdmin = financeAdmins.some((a) => a.packageName === KNOX_GUARD_PACKAGE);
+  const otherFinanceAdmins = financeAdmins.filter((a) => a.packageName !== KNOX_GUARD_PACKAGE);
+  if (kg === 'locked') reasons.push('knox_guard_locked');
+  else if (kg === 'active') reasons.push('knox_guard_active');
+  // Knox Guard stays a device admin after the contract ends, so the admin alone proves nothing:
+  // "completed" is a paid-off phone. An admin whose state cannot be read needs a look by hand.
+  else if (knoxAdmin && kg === 'completed') notes.push('knox_guard_completed');
+  else if (knoxAdmin && kg == null) reasons.push('knox_guard_state_unknown');
+  else if (knoxAdmin) notes.push('knox_guard_not_enrolled');
+  if (otherFinanceAdmins.length) reasons.push('finance_admin_active');
+  if (input.kioskApps && input.kioskApps.length) reasons.push('kiosk_app_present');
+  if (financeInstalled.length) reasons.push('lender_app_present');
+  if (reasons.length) return evaluation('WARNING', 'AUTOMATIC', 'high', metrics, [...reasons, ...notes]);
+  return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'medium', metrics, ['no_lock_signal', ...notes, 'finance_lock_may_be_hidden']);
+}
+
+/** Management by an organisation: a device owner, a work profile, admin apps and restrictions. */
+export function evaluateLockManagement(input: {
+  supported: boolean;
+  activeAdmins: DeviceAdminInput[];
+  installedLockApps: InstalledLockApp[];
   userRestrictions: Record<string, boolean>;
-  knownLenderPackages: string[];
+  organizationOwned: boolean | null;
 }): Evaluation {
   const restrictions = Object.entries(input.userRestrictions).filter(([, on]) => on).map(([name]) => name);
-  const owner = input.activeAdmins.find((a) => a.isDeviceOwner);
+  const others = input.activeAdmins.filter((a) => !isFinanceApp(a.packageName));
+  const owner = others.find((a) => a.isDeviceOwner) ?? input.activeAdmins.find((a) => a.isDeviceOwner);
+  const profileOwners = others.filter((a) => a.isProfileOwner && !a.isDeviceOwner);
+  const plainAdmins = others.filter((a) => !a.isDeviceOwner && !a.isProfileOwner);
+  const active = new Set(input.activeAdmins.map((a) => a.packageName));
+  const idleAgents = input.installedLockApps.filter(
+    (a) => lockApp(a.packageName)?.category === 'mdm' && !lockApp(a.packageName)?.preinstalled && !active.has(a.packageName)
+  );
   const metrics: Metrics = {
-    deviceOwner: owner ? owner.label ?? owner.packageName : null,
-    deviceAdmins: input.activeAdmins.length ? input.activeAdmins.map((a) => a.label ?? a.packageName).join(', ') : null,
+    deviceOwner: owner ? appName(owner) : null,
+    workProfile: names(profileOwners),
+    deviceAdmins: names(plainAdmins),
     restrictions: restrictions.length ? restrictions.join(', ') : null,
-    kioskApps: input.kioskApps && input.kioskApps.length ? input.kioskApps.join(', ') : null,
-    lenderApps: input.knownLenderPackages.length ? input.knownLenderPackages.join(', ') : null,
+    mdmApps: names(idleAgents),
+    organizationOwned: input.organizationOwned,
   };
   if (!input.supported) return notSupported('AUTOMATIC', 'not_readable_on_platform', metrics);
   const reasons: string[] = [];
   if (owner) reasons.push('device_owner_present');
-  if (input.activeAdmins.some((a) => !a.isDeviceOwner)) reasons.push('device_admin_active');
+  if (profileOwners.length || input.organizationOwned) reasons.push('work_profile_present');
+  if (plainAdmins.length) reasons.push('device_admin_active');
   if (restrictions.includes('no_factory_reset')) reasons.push('restriction_no_factory_reset');
   else if (restrictions.length) reasons.push('restrictions_present');
-  if (input.kioskApps && input.kioskApps.length) reasons.push('kiosk_app_present');
-  if (input.knownLenderPackages.length) reasons.push('lender_app_present');
-  if (reasons.length) return evaluation('WARNING', 'AUTOMATIC', 'high', metrics, reasons);
-  // Not finding a lock signal is never a PASS: the strongest locks cannot be seen from an app.
-  return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'medium', metrics, ['not_finding_lock_is_not_pass']);
+  if (reasons.length) return evaluation('WARNING', 'AUTOMATIC', 'high', metrics, idleAgents.length ? [...reasons, 'mdm_app_installed'] : reasons);
+  return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'medium', metrics, idleAgents.length ? ['no_lock_signal', 'mdm_app_installed'] : ['no_lock_signal']);
+}
+
+/**
+ * Carrier lock. Android only tells an app about it when a SIM of another carrier is refused,
+ * so a working SIM proves nothing about other carriers.
+ */
+export function evaluateLockSim(input: { feature: boolean; simStates: string[] }): Evaluation {
+  const states = input.simStates;
+  const metrics: Metrics = { simStates: states.length ? states.join(', ') : null };
+  if (!input.feature) return notSupported('AUTOMATIC', 'unsupported_by_device', metrics);
+  if (states.includes('network_locked')) return evaluation('WARNING', 'AUTOMATIC', 'high', metrics, ['sim_network_locked']);
+  if (states.includes('perm_disabled') || states.includes('card_restricted')) {
+    return evaluation('WARNING', 'AUTOMATIC', 'medium', metrics, ['sim_restricted']);
+  }
+  if (states.includes('ready')) return evaluation('INCONCLUSIVE', 'AUTOMATIC', 'low', metrics, ['no_lock_signal', 'sim_lock_needs_other_carrier']);
+  return notTested('AUTOMATIC', 'no_sim', metrics);
+}
+
+export type AccountAnswer = 'signed_out' | 'still_signed_in';
+
+/**
+ * The inspector looked at the accounts page and reports what is there. The app neither reads the
+ * accounts nor asks for a password; this is the shop's own confirmation.
+ */
+export function evaluateLockAccount(input: { answer: AccountAnswer | null; deviceSecure: boolean | null }): Evaluation {
+  const metrics: Metrics = { accountsRemoved: input.answer == null ? null : input.answer === 'signed_out', screenLockSet: input.deviceSecure };
+  if (input.answer == null) return notTested('USER_CONFIRMED', 'account_check_not_done', metrics);
+  if (input.answer === 'still_signed_in') return evaluation('WARNING', 'USER_CONFIRMED', 'medium', metrics, ['account_still_signed_in']);
+  return evaluation('PASS', 'USER_CONFIRMED', 'low', metrics, input.deviceSecure ? ['inspector_confirmed_signed_out', 'screen_lock_still_set'] : ['inspector_confirmed_signed_out']);
 }
 
 export function evaluateImeiLockCheck(input: { imeiEntered: boolean }): Evaluation {

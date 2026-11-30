@@ -4,10 +4,12 @@ import { AppState, StyleSheet, TextInput, View } from 'react-native';
 
 import { evaluateBiometric } from '@astly/shared';
 
+import { Camera, ClipboardCheck, Fingerprint, Lock, MapPin, Mic, Power, ShieldCheck, Volume2, WifiOff } from 'lucide-react-native';
+
 import { diagnostics, type ButtonEvent } from '../../../modules/astly-diagnostics';
 import { useT } from '../../i18n/language';
-import { Bullet, Button, Card, StatusBadge, Text } from '../../ui/kit';
-import { fonts, useColors } from '../../ui/theme';
+import { Bullet, Button, Card, Notice, StatusBadge, Text } from '../../ui/kit';
+import { fonts, radius, useColors } from '../../ui/theme';
 import { requestPermissions } from '../permissions';
 import { readDeviceFacts, startPhase0 } from '../phase0';
 import type { InspectionSession } from '../session';
@@ -23,7 +25,9 @@ export function IntroStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={ClipboardCheck}
       title={t('intro_title')}
+      body={t('intro_body')}
       footer={
         <Button
           label={t('common_continue')}
@@ -37,10 +41,26 @@ export function IntroStep({ session, chrome, onDone }: StepProps) {
           }}
         />
       }>
-      <Bullet>{t('intro_point_1')}</Bullet>
-      <Bullet>{t('intro_point_2')}</Bullet>
-      <Bullet>{t('intro_point_3')}</Bullet>
-      <Bullet>{t('intro_point_4')}</Bullet>
+      <Card>
+        <Text variant="label" muted>
+          {t('intro_prepare')}
+        </Text>
+        <Bullet>{t('intro_point_1')}</Bullet>
+        <Bullet>{t('intro_point_2')}</Bullet>
+        <Bullet>{t('intro_point_3')}</Bullet>
+        <Bullet>{t('intro_point_4')}</Bullet>
+      </Card>
+      <Notice
+        icon={ShieldCheck}
+        tone="pass"
+        title={t('intro_privacy_title')}
+        points={[
+          { icon: Volume2, text: t('intro_privacy_sound') },
+          { icon: Camera, text: t('intro_privacy_camera') },
+          { icon: WifiOff, text: t('intro_privacy_local') },
+          { icon: Lock, text: t('intro_privacy_no_read') },
+        ]}
+      />
       <Text variant="label">{t('intro_reference_label')}</Text>
       <TextInput
         value={reference}
@@ -51,9 +71,6 @@ export function IntroStep({ session, chrome, onDone }: StepProps) {
         autoCapitalize="characters"
         style={[styles.input, fonts.regular, { color: colors.text, borderColor: colors.line, backgroundColor: colors.surface }]}
       />
-      <Text variant="small" muted>
-        {t('intro_privacy')}
-      </Text>
     </StepLayout>
   );
 }
@@ -71,6 +88,7 @@ export function PermissionsStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={MapPin}
       title={t('perm_title')}
       body={t('perm_body')}
       footer={
@@ -143,13 +161,14 @@ export function VolumeStep({
   return (
     <StepLayout
       chrome={chrome}
+      icon={Volume2}
       title={t('vol_title')}
       body={t('vol_body')}
       footer={
         <>
           <Button label={t('common_continue')} busy={busy} disabled={!detected} onPress={() => finish(true)} />
           <View style={styles.pair}>
-            <Button label={t('btn_not_working')} kind="ghost" style={styles.flex} disabled={busy || detected} onPress={() => finish(true)} />
+            <Button label={t('btn_not_working')} kind="secondary" style={styles.flex} disabled={busy || detected} onPress={() => finish(true)} />
             <Button label={t('common_skip')} kind="ghost" style={styles.flex} disabled={busy} onPress={() => finish(false)} />
           </View>
         </>
@@ -164,13 +183,19 @@ export function VolumeStep({
         ) : null}
       </Card>
       {external ? (
-        <Card style={{ borderColor: colors.warning }}>
+        <Card tone="warning">
           <Text color={colors.warning}>{t('vol_external')}</Text>
         </Card>
       ) : null}
-      <Text variant="small" muted>
-        {t('vol_permissions')}
-      </Text>
+      <Notice
+        icon={Mic}
+        tone="brand"
+        title={t('vol_permissions_title')}
+        points={[
+          { icon: Mic, text: t('vol_permissions_mic') },
+          { icon: Camera, text: t('vol_permissions_camera') },
+        ]}
+      />
     </StepLayout>
   );
 }
@@ -228,12 +253,13 @@ export function ButtonsStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={Power}
       title={t('btn_title')}
       footer={
         <>
           <Button label={t('common_continue')} disabled={!(down && powerDone)} onPress={() => finish(true)} />
           <View style={styles.pair}>
-            <Button label={t('btn_not_working')} kind="ghost" style={styles.flex} disabled={down && powerDone} onPress={() => finish(true)} />
+            <Button label={t('btn_not_working')} kind="secondary" style={styles.flex} disabled={down && powerDone} onPress={() => finish(true)} />
             <Button label={t('common_skip')} kind="ghost" style={styles.flex} onPress={() => finish(false)} />
           </View>
         </>
@@ -313,6 +339,7 @@ export function BiometricStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={Fingerprint}
       title={t('bio_title')}
       body={t('bio_body')}
       footer={
@@ -333,7 +360,7 @@ export function BiometricStep({ session, chrome, onDone }: StepProps) {
 }
 
 const styles = StyleSheet.create({
-  input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16 },
+  input: { borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 14, paddingVertical: 12, fontSize: 16, minHeight: 52 },
   pair: { flexDirection: 'row', gap: 10 },
   flex: { flex: 1 },
 });

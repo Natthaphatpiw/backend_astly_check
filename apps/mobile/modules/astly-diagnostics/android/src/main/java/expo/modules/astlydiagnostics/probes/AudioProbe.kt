@@ -67,31 +67,32 @@ object AudioProbe {
 
   private fun audioManager(context: Context) = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+  @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
+  private fun describeMicrophone(mic: android.media.MicrophoneInfo): Map<String, Any?> {
+    val position = mic.position
+    return mapOf(
+      "id" to mic.id.toString(),
+      "description" to mic.description,
+      "position" to if (position == android.media.MicrophoneInfo.POSITION_UNKNOWN) {
+        null
+      } else {
+        "%.3f,%.3f,%.3f".format(position.x, position.y, position.z)
+      },
+      "location" to when (mic.location) {
+        android.media.MicrophoneInfo.LOCATION_MAINBODY -> "mainbody"
+        android.media.MicrophoneInfo.LOCATION_MAINBODY_MOVABLE -> "mainbody_movable"
+        android.media.MicrophoneInfo.LOCATION_PERIPHERAL -> "peripheral"
+        else -> "unknown"
+      }
+    )
+  }
+
   fun routing(context: Context): Map<String, Any?> {
     val manager = audioManager(context)
     val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
     val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS)
     val microphones = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      runCatching {
-        manager.microphones.map { mic ->
-          val position = mic.position
-          mapOf(
-            "id" to mic.id.toString(),
-            "description" to mic.description,
-            "position" to if (position == android.media.MicrophoneInfo.POSITION_UNKNOWN) {
-              null
-            } else {
-              "%.3f,%.3f,%.3f".format(position.x, position.y, position.z)
-            },
-            "location" to when (mic.location) {
-              android.media.MicrophoneInfo.LOCATION_MAINBODY -> "mainbody"
-              android.media.MicrophoneInfo.LOCATION_MAINBODY_MOVABLE -> "mainbody_movable"
-              android.media.MicrophoneInfo.LOCATION_PERIPHERAL -> "peripheral"
-              else -> "unknown"
-            }
-          )
-        }
-      }.getOrDefault(emptyList())
+      runCatching { manager.microphones.map { describeMicrophone(it) } }.getOrDefault(emptyList())
     } else {
       emptyList()
     }
@@ -238,6 +239,7 @@ object AudioProbe {
       "inputSourceUsed" to null,
       "inputDevice" to null,
       "outputDevice" to null,
+      "activeMicrophones" to null,
       "error" to error
     )
     if (!context.hasPermission(Manifest.permission.RECORD_AUDIO)) return@withContext failure("permission_denied")
@@ -262,6 +264,8 @@ object AudioProbe {
       record.startRecording()
       if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return@withContext failure("busy")
       val chunk = (sampleRate / 50) * actualChannels // 20 ms
+      // Which physical microphones feed this recording; the answer is only valid while recording.
+      var activeMicrophones: List<Map<String, Any?>>? = null
       while (framesRead < totalFrames) {
         if (track != null && playbackStart == null && framesRead >= preFrames) {
           track.play()
@@ -271,6 +275,9 @@ object AudioProbe {
         val read = record.read(pcm, framesRead * actualChannels, wanted, AudioRecord.READ_BLOCKING)
         if (read <= 0) break
         framesRead += read / actualChannels
+        if (activeMicrophones == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && framesRead >= sampleRate / 10) {
+          activeMicrophones = runCatching { record.activeMicrophones.map { describeMicrophone(it) } }.getOrDefault(emptyList())
+        }
       }
       mapOf(
         "sampleRate" to record.sampleRate,
@@ -281,6 +288,7 @@ object AudioProbe {
         "inputSourceUsed" to sourceName,
         "inputDevice" to describe(record.routedDevice),
         "outputDevice" to describe(track?.routedDevice),
+        "activeMicrophones" to activeMicrophones,
         "error" to null
       )
     } catch (_: Exception) {

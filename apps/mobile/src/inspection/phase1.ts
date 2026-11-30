@@ -102,6 +102,36 @@ export async function runTableTests(
       });
     }
   }
+  // Second listen for the microphones. The first recording is unprocessed, which many phones
+  // deliver as one microphone copied to both channels (Galaxy Z Fold4 and vivo V2514 both did).
+  // The camcorder source is the one tuned for stereo video and usually feeds a different
+  // microphone to each channel. Played quieter: only the levels are compared.
+  let micAnalysis: LoopbackAnalysis | null = null;
+  let micSource: string | null = null;
+  if (speakerAnalysis && speakerAnalysis.channelsIdentical) {
+    const capture = await attempt(
+      'microphones',
+      () =>
+        d.runAudioCapture(
+          { output: 'speaker', sampleRate: RATE, channels: 2, inputSource: 'camcorder', preRollMs: 400, postRollMs: 300, gain: 0.35 },
+          signal
+        ),
+      { error: 'failed' } as Awaited<ReturnType<typeof d.runAudioCapture>>
+    );
+    if (!capture.error && capture.channels === 2) {
+      await yieldToUi();
+      const analysis = analyzeLoopback({
+        pcm: toFloat32(capture.pcm),
+        sampleRate: capture.sampleRate,
+        channels: capture.channels,
+        playbackStartFrame: capture.playbackStartFrame ?? null,
+      });
+      if (!analysis.channelsIdentical) {
+        micAnalysis = analysis;
+        micSource = capture.inputSourceUsed ?? 'camcorder';
+      }
+    }
+  }
   onItem('speaker', 'done');
 
   // Earpiece.
@@ -208,11 +238,12 @@ export async function runTableTests(
   const speaker = evaluateSpeaker(speakerInput);
   const speakerDetected = speaker.status === 'PASS' || speaker.status === 'WARNING';
   const micInput: MicInput = {
-    channels: toMeasurements(speakerAnalysis),
-    channelsIdentical: speakerAnalysis?.channelsIdentical ?? true,
+    channels: toMeasurements(micAnalysis ?? speakerAnalysis),
+    channelsIdentical: micAnalysis ? false : (speakerAnalysis?.channelsIdentical ?? true),
     speakerDetected,
     error: speakerError,
     speechDeltaDb: null,
+    source: micSource,
   };
   const earpieceInput: EarpieceInput = {
     hasEarpiece: routing.hasEarpiece,

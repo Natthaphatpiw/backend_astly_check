@@ -114,7 +114,12 @@ enum LockSignalsProbe {
       "kioskApps": NSNull(),
       "userRestrictions": [String: Bool](),
       "deviceSecure": nullable(deviceSecure()),
-      "knownLenderPackages": [String](),
+      // Apps cannot list other apps, read carrier lock or see management state on iOS.
+      "installedLockApps": [Any](),
+      "vendorProps": [String: String](),
+      "organizationOwned": NSNull(),
+      "telephony": false,
+      "simStates": [String](),
     ]
   }
 

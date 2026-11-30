@@ -108,8 +108,14 @@ public class AstlyDiagnosticsModule: Module {
       return IntegrityProbe.read()
     }
 
-    AsyncFunction("getLockSignals") { () -> [String: Any] in
+    // `packages` is the Android lock-app catalogue; iOS cannot look packages up and ignores it.
+    AsyncFunction("getLockSignals") { (_: [String]) -> [String: Any] in
       return LockSignalsProbe.read()
+    }
+
+    // No iPhone or iPad folds.
+    AsyncFunction("getFoldState") { () -> [String: Any] in
+      return ["foldable": false, "hingeAngleDeg": NSNull()]
     }
 
     // MARK: Phase 1: audio, vibration, flashlight, sensors

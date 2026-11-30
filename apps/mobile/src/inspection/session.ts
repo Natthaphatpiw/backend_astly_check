@@ -10,6 +10,7 @@ import {
   evaluateBarometer,
   evaluateGyroscope,
   evaluateImeiLockCheck,
+  evaluateLockAccount,
   evaluateMagnetometer,
   evaluateNfc,
   evaluatePowerButton,
@@ -17,6 +18,7 @@ import {
   newReportId,
   notTested,
   testsForPlatform,
+  type AccountAnswer,
   type Evaluation,
   type InspectionReport,
   type TestResult,
@@ -36,6 +38,17 @@ import {
 import { saveReport } from '../storage/reports';
 
 export type PlatformName = 'android' | 'ios';
+
+/** The two screens of a foldable. Results for the display carry the screen as their subject. */
+export type FoldScreen = 'cover' | 'inner';
+
+/** Below this hinge angle the phone is shut and the cover screen is the one in use. */
+const FOLD_CLOSED_MAX_DEG = 30;
+
+export function foldScreenFromAngle(angleDeg: number | null): FoldScreen | null {
+  if (angleDeg == null) return null;
+  return angleDeg < FOLD_CLOSED_MAX_DEG ? 'cover' : 'inner';
+}
 
 const resultKey = (testId: string, subject: string | null) => (subject ? `${testId}|${subject}` : testId);
 
@@ -82,6 +95,17 @@ export class InspectionSession {
   power = { off: false, on: false, attempted: false };
   previousMediaVolume: number | null = null;
   imei: string | null = null;
+  /** Null on phones that do not fold. */
+  foldable = false;
+  /** A screen lock is set, read with the lock signals; shown with the inspector's account check. */
+  deviceSecure: boolean | null = null;
+  accountAnswer: AccountAnswer | null = null;
+  /** Where the flow is, kept here so the inspection survives the activity being recreated. */
+  stepId: string | null = null;
+  fallbacks: string[] | null = null;
+  granted = { microphone: false, camera: false };
+  /** The second screen of a foldable, once the user chose to test it too. */
+  otherScreen: FoldScreen | null = null;
 
   /** Phase 1 measurements kept so a fallback answer can re-evaluate them. */
   inputs: Record<string, unknown> = {};
@@ -100,7 +124,18 @@ export class InspectionSession {
     values: Partial<
       Pick<
         InspectionSession,
-        'referenceId' | 'motion' | 'volumeUp' | 'volumeDown' | 'power' | 'previousMediaVolume' | 'imei' | 'nfc' | 'nfcTag' | 'nfcAttempted'
+        | 'referenceId'
+        | 'motion'
+        | 'volumeUp'
+        | 'volumeDown'
+        | 'power'
+        | 'previousMediaVolume'
+        | 'imei'
+        | 'nfc'
+        | 'nfcTag'
+        | 'nfcAttempted'
+        | 'accountAnswer'
+        | 'stepId'
       >
     >
   ): void {
@@ -193,7 +228,22 @@ export class InspectionSession {
     if (!this.getResult('nfc')) {
       this.setResult('nfc', evaluateNfc({ feature: this.nfc?.feature ?? false, enabled: this.nfc?.enabled ?? null, tagRead: this.nfcTag, attempted: this.nfcAttempted }));
     }
+    this.setResult('lock_account', evaluateLockAccount({ answer: this.accountAnswer, deviceSecure: this.deviceSecure }));
     this.setResult('imei_lock_check', evaluateImeiLockCheck({ imeiEntered: this.imei != null }));
+    // A foldable has two panels; whichever was not in use is listed as untested, not left out.
+    if (this.foldable) {
+      for (const testId of ['touchscreen', 'display_panel']) {
+        // The hinge could not be read, so the result is not tied to a screen: leave it as it is.
+        if (this.getResult(testId)) continue;
+        const tested = (['cover', 'inner'] as FoldScreen[]).filter((screen) => this.getResult(testId, screen));
+        for (const screen of ['cover', 'inner'] as FoldScreen[]) {
+          if (!tested.includes(screen)) {
+            const source = testId === 'touchscreen' ? 'INTERACTIVE' : 'USER_CONFIRMED';
+            this.setResult(testId, notTested(source, tested.length ? 'fold_other_screen_not_tested' : 'skipped'), screen);
+          }
+        }
+      }
+    }
     for (const test of testsForPlatform(this.platform)) {
       if (test.perSubject) {
         if (![...this.results.values()].some((r) => r.testId === test.id)) this.setResult(test.id, notTested(test.bestSource, 'skipped'));
@@ -231,6 +281,7 @@ export class InspectionSession {
       },
       imei: this.imei,
       results: this.allResults(),
+      remote: null,
     };
     await saveReport(report);
     return report;

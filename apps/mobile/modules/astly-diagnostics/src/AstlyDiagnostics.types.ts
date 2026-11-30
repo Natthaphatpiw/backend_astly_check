@@ -308,6 +308,25 @@ export type DeviceAdmin = {
   isProfileOwner: boolean;
 };
 
+export type InstalledApp = {
+  packageName: string;
+  label: string | null;
+  enabled: boolean | null;
+};
+
+/** SIM slot state: Android `TelephonyManager.getSimState(slot)`, lower-cased. */
+export type SimSlotState =
+  | 'absent'
+  | 'ready'
+  | 'pin_required'
+  | 'puk_required'
+  | 'network_locked'
+  | 'not_ready'
+  | 'perm_disabled'
+  | 'card_io_error'
+  | 'card_restricted'
+  | 'unknown';
+
 export type LockSignals = {
   /** False on iOS, which exposes none of these. */
   supported: boolean;
@@ -318,8 +337,25 @@ export type LockSignals = {
   userRestrictions: Record<string, boolean>;
   /** A screen lock (PIN, pattern, password, biometric) is set. */
   deviceSecure: boolean | null;
-  /** Packages from the known-lender list in app.config.ts `<queries>` that are installed. */
-  knownLenderPackages: string[];
+  /** Which of the packages passed to getLockSignals are installed. */
+  installedLockApps: InstalledApp[];
+  /**
+   * Vendor properties that publish a financing-lock state, such as Samsung's `knox.kg.state`.
+   * Only readable keys appear; a missing key means the system did not let the app read it.
+   */
+  vendorProps: Record<string, string>;
+  /** Android 11+ `isOrganizationOwnedDeviceWithManagedProfile`. */
+  organizationOwned: boolean | null;
+  telephony: boolean;
+  /** One entry per SIM slot. */
+  simStates: SimSlotState[];
+};
+
+/** Hinge of a foldable. Android `Sensor.TYPE_HINGE_ANGLE`; never foldable on iOS. */
+export type FoldState = {
+  foldable: boolean;
+  /** Angle between the two halves: 0 shut, about 180 flat open. Null when it could not be read. */
+  hingeAngleDeg: number | null;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -399,6 +435,8 @@ export type AudioCaptureResult = {
   inputSourceUsed: string | null;
   inputDevice: AudioDeviceDesc | null;
   outputDevice: AudioDeviceDesc | null;
+  /** Physical microphones that fed this recording (Android 9+ `AudioRecord.getActiveMicrophones`). */
+  activeMicrophones: MicrophoneDesc[] | null;
   error: ProbeError | null;
 };
 

@@ -1,14 +1,14 @@
+import { Camera, EyeOff, ScanLine, ShieldCheck } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { analyzeFlatField, frameDifference, frameStats, type FlatFieldAnalysis, type LumaFrame } from '@astly/analysis';
-import { evaluateCameraLens, reasonText, type LensMeasurement } from '@astly/shared';
+import { analyzeFlatFieldStack, equivalentFocalLength, frameDifference, frameStats, type LumaFrame } from '@astly/analysis';
+import { evaluateCameraLens, notTested, reasonText, resultTitle, type LensMeasurement } from '@astly/shared';
 
 import { diagnostics, getCameraPreview, type CameraDesc, type CameraFrame } from '../../../modules/astly-diagnostics';
 import { useLanguage, useT } from '../../i18n/language';
-import type { StringKey } from '../../i18n/strings';
-import { Button, Card, StatusBadge, Text } from '../../ui/kit';
-import { useColors } from '../../ui/theme';
+import { Button, Card, Notice, StatusBadge, Text } from '../../ui/kit';
+import { radius, useColors } from '../../ui/theme';
 import { hasPermission, requestPermissions } from '../permissions';
 import { resultFrom, useSessionSnapshot, type InspectionSession } from '../session';
 import { StepLayout, type StepChrome } from '../StepLayout';
@@ -45,12 +45,11 @@ export function lensSubject(lens: CameraDesc): string {
     .join(' ');
 }
 
-export function useLensLabel() {
-  const t = useT();
-  return (subject: string) => {
-    const [facing, ...rest] = subject.split(' ');
-    const known = facing === 'back' || facing === 'front' || facing === 'external';
-    return [known ? t(`facing_${facing}` as StringKey) : facing, ...rest].join(' ');
+/** What the lens is, from its description alone: enough to name it before anything is measured. */
+function lensFacts(lens: CameraDesc): { equivFocalMm: number | null; megapixels: number | null } {
+  return {
+    equivFocalMm: equivalentFocalLength(lens.focalLengthsMm?.[0], lens.sensorWidthMm, lens.sensorHeightMm),
+    megapixels: lens.pixelWidth && lens.pixelHeight ? (lens.pixelWidth * lens.pixelHeight) / 1e6 : null,
   };
 }
 
@@ -63,13 +62,50 @@ function blankMeasurement(openError: string | null, lens: CameraDesc): LensMeasu
     frameDifference: null,
     meanLuma: null,
     sharpness: null,
-    gridUniformity: null,
     focusSweepSharpness: [],
     focusControllable: false,
     flatField: null,
     skipped: false,
     viaLogicalCamera: lens.physicalId != null,
+    ...lensFacts(lens),
   };
+}
+
+/**
+ * Shown before any camera opens: what will happen, that nothing is saved, and a way to decline.
+ * The camera permission is asked only after the user agrees here.
+ */
+export function CameraNoticeStep({ session, chrome, onDone, onSkipCameras }: StepProps & { onSkipCameras: () => void }) {
+  const t = useT();
+  const count = lensesToTest(session.cameras).length;
+  const skip = () => {
+    if (![...session.allResults()].some((r) => r.testId === 'camera_lens')) session.setResult('camera_lens', notTested('AUTOMATIC', 'skipped'));
+    onSkipCameras();
+  };
+  return (
+    <StepLayout
+      chrome={chrome}
+      icon={Camera}
+      title={t('camnote_title')}
+      body={t('camnote_body', { n: count })}
+      footer={
+        <>
+          <Button label={t('camnote_open')} icon={<Camera size={20} color="#FFFFFF" />} onPress={onDone} />
+          <Button label={t('camnote_skip')} kind="ghost" onPress={skip} />
+        </>
+      }>
+      <Notice
+        icon={ShieldCheck}
+        tone="pass"
+        title={t('camnote_privacy_title')}
+        points={[
+          { icon: EyeOff, text: t('camnote_point_1') },
+          { icon: ScanLine, text: t('camnote_point_2') },
+          { icon: Camera, text: t('camnote_point_3') },
+        ]}
+      />
+    </StepLayout>
+  );
 }
 
 export function CamerasStep({ session, chrome, onDone }: StepProps) {
@@ -94,6 +130,7 @@ export function CamerasStep({ session, chrome, onDone }: StepProps) {
     return (
       <StepLayout
         chrome={chrome}
+        icon={Camera}
         title={t('cam_title', { n: 0, total: 0 })}
         body={!permission ? t('cam_permission') : t('cam_none')}
         footer={<Button label={t('common_continue')} onPress={onDone} />}
@@ -130,7 +167,7 @@ export function CamerasStep({ session, chrome, onDone }: StepProps) {
 
 type LensState = 'opening' | 'detail' | 'measuring' | 'flat' | 'capturing' | 'result';
 
-/** One lens: detailed scene for sharpness and focus, then a plain surface for dark spots. */
+/** One lens: a detailed scene for sharpness and focus, then a plain surface, moving, for dark spots. */
 function LensTest({
   session,
   chrome,
@@ -153,7 +190,6 @@ function LensTest({
   const t = useT();
   const { language } = useLanguage();
   const colors = useColors();
-  const label = useLensLabel();
   const subject = lensSubject(lens);
   const [state, setState] = useState<LensState>('opening');
   const [measurement, setMeasurement] = useState<LensMeasurement | null>(null);
@@ -198,7 +234,6 @@ function LensTest({
       const best = stats.reduce((a, b) => (b.sharpness > a.sharpness ? b : a));
       m.meanLuma = best.meanLuma;
       m.sharpness = best.sharpness;
-      m.gridUniformity = best.gridUniformity;
       m.frameDifference = frames.length >= 2 ? frameDifference(toFrame(frames[0]), toFrame(frames[frames.length - 1])) : null;
     }
     const minFocus = lens.minFocusDistanceDiopters ?? 0;
@@ -224,15 +259,33 @@ function LensTest({
   const measureFlat = async () => {
     if (!measurement) return;
     setState('capturing');
-    const grab = await diagnostics().cameraGrab({ count: 3, intervalMs: 120, focusDiopters: null, downscale: 2 });
-    let best: FlatFieldAnalysis | null = null;
-    for (const f of grab.frames ?? []) {
-      const a = analyzeFlatField(toFrame(f));
-      if (best == null || a.backgroundVariation < best.backgroundVariation) best = a;
-    }
-    const m = { ...measurement, flatField: best };
+    // Five frames over about a second while the user moves the phone: what stays at the same
+    // pixels is in the camera, what moves is on the wall.
+    const grab = await diagnostics().cameraGrab({ count: 5, intervalMs: 250, focusDiopters: null, downscale: 2 });
+    const frames = (grab.frames ?? []).map(toFrame);
+    const stack = frames.length ? analyzeFlatFieldStack(frames) : null;
+    const m: LensMeasurement = {
+      ...measurement,
+      flatField: stack
+        ? {
+            meanLuma: stack.meanLuma,
+            backgroundVariation: stack.backgroundVariation,
+            frames: stack.frames,
+            moved: stack.moved,
+            persistentSpots: stack.persistentSpots,
+            transientSpots: stack.transientSpots,
+            largestSpotPx: stack.largestSpotPx,
+          }
+        : null,
+    };
     setMeasurement(m);
     record(m);
+    setState('result');
+  };
+
+  /** The plain-surface part is optional: without it the lens is judged on the first part alone. */
+  const finishWithoutFlat = () => {
+    if (measurement) record(measurement);
     setState('result');
   };
 
@@ -243,45 +296,54 @@ function LensTest({
 
   const result = resultFrom(snapshot, 'camera_lens', subject);
   const busy = state === 'measuring' || state === 'capturing' || state === 'opening';
-  const body = state === 'flat' || state === 'capturing' ? t('cam_flat') : state === 'result' ? undefined : t('cam_detail');
+  const flatPhase = state === 'flat' || state === 'capturing';
+  const body = flatPhase ? t('cam_flat') : state === 'result' ? undefined : t('cam_detail');
+  const name = resultTitle({ testId: 'camera_lens', subject, metrics: lensFacts(lens) }, language);
   return (
     <StepLayout
       chrome={chrome}
-      title={`${t('cam_title', { n: position, total })} · ${label(subject)}`}
+      title={name}
       body={body}
       footer={
         <>
           {state === 'opening' || state === 'detail' || state === 'measuring' ? (
-            <Button label={t('common_start')} busy={state !== 'detail'} onPress={measureDetail} />
+            <Button label={t('cam_measure')} busy={state !== 'detail'} onPress={measureDetail} />
           ) : null}
-          {state === 'flat' || state === 'capturing' ? <Button label={t('cam_capture')} busy={state === 'capturing'} onPress={measureFlat} /> : null}
+          {flatPhase ? <Button label={t('cam_capture')} busy={state === 'capturing'} onPress={measureFlat} /> : null}
           {state === 'result' ? <Button label={last ? t('common_continue') : t('cam_next')} onPress={onNext} /> : null}
           <View style={styles.pair}>
-            {state === 'result' ? <Button label={t('common_retry')} kind="ghost" style={styles.flex} onPress={onRetry} /> : null}
-            <Button label={t('common_skip')} kind="ghost" style={styles.flex} disabled={busy && state !== 'opening'} onPress={skip} />
+            {state === 'result' ? <Button label={t('common_retry')} kind="secondary" style={styles.flex} onPress={onRetry} /> : null}
+            {state === 'flat' ? <Button label={t('cam_skip_flat')} kind="ghost" style={styles.flex} onPress={finishWithoutFlat} /> : null}
+            {state !== 'flat' ? <Button label={t('cam_skip_lens')} kind="ghost" style={styles.flex} disabled={busy && state !== 'opening'} onPress={skip} /> : null}
           </View>
         </>
       }>
+      <Text variant="label" muted>
+        {t('cam_title', { n: position, total })} · {t(flatPhase ? 'cam_part_2' : state === 'result' ? 'cam_part_done' : 'cam_part_1')}
+      </Text>
       {state === 'result' && result ? (
         <Card>
           <StatusBadge result={result} />
-          {result.reasons.length ? (
-            <Text variant="small" muted>
-              {result.reasons.map((code) => reasonText(code, language)).join(' ')}
-            </Text>
-          ) : null}
+          {result.reasons.length ? <Text variant="small">{result.reasons.map((code) => reasonText(code, language)).join(' ')}</Text> : null}
         </Card>
       ) : null}
-      {state === 'measuring' || state === 'capturing' ? <Text color={colors.accent}>{t('cam_measuring')}</Text> : null}
+      {state === 'measuring' || state === 'capturing' ? (
+        <Text variant="label" color={colors.brandStrong}>
+          {t(state === 'capturing' ? 'cam_capturing' : 'cam_measuring')}
+        </Text>
+      ) : null}
       <View style={[styles.preview, { backgroundColor: colors.surfaceStrong }]}>
         {CameraPreview ? <CameraPreview style={StyleSheet.absoluteFill} /> : null}
       </View>
+      <Text variant="caption" muted>
+        {t('cam_not_saved')}
+      </Text>
     </StepLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', aspectRatio: 3 / 4, borderRadius: 12, overflow: 'hidden' },
+  preview: { width: '100%', aspectRatio: 3 / 4, borderRadius: radius.md, overflow: 'hidden' },
   pair: { flexDirection: 'row', gap: 10 },
   flex: { flex: 1 },
 });

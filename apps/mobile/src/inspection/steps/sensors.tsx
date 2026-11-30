@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
-import { Smartphone } from 'lucide-react-native';
+import { Hand, RotateCw, Smartphone } from 'lucide-react-native';
 
 import { analyzeMotion } from '@astly/analysis';
 import { THRESHOLDS, evaluateLightSensor, evaluateProximity } from '@astly/shared';
@@ -78,11 +78,12 @@ export function ProximityStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={Hand}
       title={t('prox_title')}
       body={t('prox_body')}
       footer={
         <>
-          <Button label={t('prox_not_working')} kind="ghost" onPress={() => finish(true, false)} />
+          <Button label={t('prox_not_working')} kind="secondary" onPress={() => finish(true, false)} />
           <Button label={t('common_skip')} kind="ghost" onPress={() => finish(false, true)} />
         </>
       }>
@@ -150,6 +151,7 @@ export function MotionStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
+      icon={RotateCw}
       title={t('motion_title')}
       body={t('motion_body')}
       footer={
@@ -163,11 +165,11 @@ export function MotionStep({ session, chrome, onDone }: StepProps) {
           style={{
             transform: [{ rotate: spin.interpolate({ inputRange: [-1, 1], outputRange: ['-50deg', '50deg'] }) }],
           }}>
-          <Smartphone size={96} color={colors.accent} strokeWidth={1.5} />
+          <Smartphone size={96} color={colors.brand} strokeWidth={1.5} />
         </Animated.View>
       </View>
       {state === 'recording' ? (
-        <Text variant="heading" color={colors.accent}>
+        <Text variant="heading" color={colors.brand}>
           {t('motion_recording')}
         </Text>
       ) : null}

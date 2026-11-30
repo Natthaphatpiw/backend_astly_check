@@ -17,6 +17,19 @@ export const DeviceSummarySchema = z.object({
 });
 export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
 
+/** Where the server keeps its copy of a report. Stored with the local file after an upload. */
+export const RemoteReportSchema = z.object({
+  /** Public handle in the report URL and QR. */
+  code: z.string().min(12),
+  url: z.string().min(1),
+  uploadedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime().nullable(),
+  /** Lets the owner delete the server copy after the app is gone. Never shown on the public page. */
+  deleteCode: z.string().nullable(),
+  trustTier: z.enum(['unverified', 'attested']),
+});
+export type RemoteReport = z.infer<typeof RemoteReportSchema>;
+
 export const InspectionReportSchema = z.object({
   schemaVersion: z.literal(1),
   id: z.string().min(8),
@@ -33,6 +46,7 @@ export const InspectionReportSchema = z.object({
    */
   imei: z.string().regex(/^\d{15}$/).nullable(),
   results: z.array(TestResultSchema),
+  remote: RemoteReportSchema.nullable().default(null),
 });
 export type InspectionReport = z.infer<typeof InspectionReportSchema>;
 
@@ -68,7 +82,35 @@ export function isReferenceOnly(result: TestResult): boolean {
   return result.status === 'INCONCLUSIVE' && result.reasons.includes('no_reference');
 }
 
+/**
+ * Looked for lock or tampering signals and found none. That is not a pass: the strongest locks
+ * are invisible to an app, so the report says "none found" rather than "clear".
+ */
+export function isNoSignal(result: TestResult): boolean {
+  return (
+    result.status === 'INCONCLUSIVE' &&
+    result.reasons.some((r) => r === 'no_lock_signal' || r === 'attestation_not_available' || r === 'not_finding_lock_is_not_pass')
+  );
+}
+
+/** How a result is labelled and coloured: the status, or one of two clearer names for INCONCLUSIVE. */
+export type DisplayStatus = TestResult['status'] | 'REFERENCE_ONLY' | 'NO_SIGNAL';
+
+export function displayStatus(result: TestResult): DisplayStatus {
+  if (isReferenceOnly(result)) return 'REFERENCE_ONLY';
+  if (isNoSignal(result)) return 'NO_SIGNAL';
+  return result.status;
+}
+
 export type Grade = 'A' | 'B' | 'C' | 'D';
+
+/**
+ * ready: the inspector confirmed the accounts are gone and an IMEI provider found no lock.
+ * partial: the inspector confirmed, but no IMEI check was made.
+ * not_ready: a lock signal was found.
+ * incomplete: nothing found and nothing confirmed.
+ */
+export type LockSummary = 'ready' | 'partial' | 'not_ready' | 'incomplete';
 
 export type ReportSummary = {
   /** Null when too little was tested to grade. */
@@ -83,7 +125,9 @@ export type ReportSummary = {
   notSupported: number;
   /** Share of applicable condition tests that reached PASS, WARNING or FAIL. */
   coverage: number;
-  locks: 'ready' | 'not_ready' | 'incomplete';
+  locks: LockSummary;
+  /** Lock results that found something, for the line under the lock summary. */
+  lockFindings: number;
   rulesetVersion: string;
 };
 
@@ -114,11 +158,12 @@ export function summarize(results: TestResult[]): ReportSummary {
   }
 
   const lockResults = results.filter((r) => getTestDefinition(r.testId)?.group === 'locks');
-  let locks: ReportSummary['locks'] = 'incomplete';
-  if (lockResults.some((r) => r.status === 'WARNING' || r.status === 'FAIL')) locks = 'not_ready';
-  else if (lockResults.length > 0 && lockResults.every((r) => r.status === 'PASS' || r.status === 'NOT_SUPPORTED')) {
-    locks = lockResults.some((r) => r.status === 'PASS') ? 'ready' : 'incomplete';
-  }
+  const lockFindings = lockResults.filter((r) => r.status === 'WARNING' || r.status === 'FAIL').length;
+  const lockPassed = (testId: string) => lockResults.some((r) => r.testId === testId && r.status === 'PASS');
+  let locks: LockSummary = 'incomplete';
+  if (lockFindings > 0) locks = 'not_ready';
+  else if (lockPassed('lock_account') && lockPassed('imei_lock_check')) locks = 'ready';
+  else if (lockPassed('lock_account') || lockPassed('imei_lock_check')) locks = 'partial';
 
   return {
     grade,
@@ -130,19 +175,69 @@ export function summarize(results: TestResult[]): ReportSummary {
     notSupported,
     coverage: Math.round(coverage * 100) / 100,
     locks,
+    lockFindings,
     rulesetVersion: RULESET_VERSION,
   };
 }
 
+const FACING_ORDER: Record<string, number> = { back: 0, front: 1, external: 2, cover: 0, inner: 1 };
+
+/** Back cameras before front ones, each from the widest lens to the longest. */
+function subjectRank(r: TestResult): number {
+  const facing = FACING_ORDER[(r.subject ?? '').split(' ')[0] ?? ''] ?? 3;
+  const focal = typeof r.metrics.equivFocalMm === 'number' ? r.metrics.equivFocalMm : 999;
+  return facing * 10_000 + focal;
+}
+
 export function resultsByGroup(results: TestResult[]): { group: TestGroup; results: TestResult[] }[] {
-  const order: TestGroup[] = ['identity', 'performance', 'display', 'battery', 'connectivity', 'audio', 'sensors', 'controls', 'camera', 'locks'];
+  const order: TestGroup[] = ['locks', 'identity', 'performance', 'display', 'battery', 'connectivity', 'audio', 'sensors', 'controls', 'camera'];
   const rank = (r: TestResult) => TEST_CATALOG.findIndex((t) => t.id === r.testId);
   return order
     .map((group) => ({
       group,
       results: results
         .filter((r) => getTestDefinition(r.testId)?.group === group)
-        .sort((a, b) => rank(a) - rank(b) || (a.subject ?? '').localeCompare(b.subject ?? '')),
+        .sort((a, b) => rank(a) - rank(b) || subjectRank(a) - subjectRank(b) || (a.subject ?? '').localeCompare(b.subject ?? '')),
     }))
     .filter((g) => g.results.length > 0);
+}
+
+/** Results that need a second look, worst first: the list at the top of a report. */
+export function attentionItems(results: TestResult[]): TestResult[] {
+  const weight = (r: TestResult) => (r.status === 'FAIL' ? 0 : 1);
+  const lockFirst = (r: TestResult) => (getTestDefinition(r.testId)?.group === 'locks' ? 0 : 1);
+  return results
+    .filter((r) => r.status === 'FAIL' || r.status === 'WARNING')
+    .sort((a, b) => weight(a) - weight(b) || lockFirst(a) - lockFirst(b));
+}
+
+/**
+ * What the server keeps of an uploaded report. The client is not trusted with verdicts it cannot
+ * have reached: results for unknown tests are dropped, and a lock result may only pass on the
+ * inspector's confirmation. Provider results are written by the server itself, so one sent by a
+ * client is reset to "not tested".
+ */
+export function normalizeUploadedResults(results: TestResult[]): { results: TestResult[]; adjusted: string[] } {
+  const adjusted: string[] = [];
+  const kept: TestResult[] = [];
+  for (const r of results) {
+    const definition = getTestDefinition(r.testId);
+    if (!definition) {
+      adjusted.push(`${r.testId}:unknown_test`);
+      continue;
+    }
+    const fromOutside = r.source === 'THIRD_PARTY' || r.source === 'AI_ASSESSED' || r.source === 'SCREENSHOT';
+    if (fromOutside && r.status !== 'NOT_TESTED' && r.status !== 'NOT_SUPPORTED') {
+      adjusted.push(`${r.testId}:source_not_accepted`);
+      kept.push({ ...r, status: 'NOT_TESTED', confidence: 'high', score: null, metrics: {}, reasons: ['provider_not_connected'] });
+      continue;
+    }
+    if (definition.group === 'locks' && r.status === 'PASS' && r.source !== 'USER_CONFIRMED') {
+      adjusted.push(`${r.testId}:lock_pass_not_accepted`);
+      kept.push({ ...r, status: 'INCONCLUSIVE', confidence: 'low', reasons: ['no_lock_signal'] });
+      continue;
+    }
+    kept.push(r);
+  }
+  return { results: kept, adjusted };
 }

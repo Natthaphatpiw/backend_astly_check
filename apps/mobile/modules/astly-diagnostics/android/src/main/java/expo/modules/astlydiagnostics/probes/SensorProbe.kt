@@ -54,6 +54,39 @@ object SensorProbe {
     }
   }
 
+  /**
+   * Hinge of a foldable: the angle between its two halves, 0 when shut. Only the angle is read;
+   * which screen that means is decided in TypeScript.
+   */
+  suspend fun foldState(context: Context): Map<String, Any?> {
+    val manager = manager(context)
+    val sensor = manager.getDefaultSensor(36) // Sensor.TYPE_HINGE_ANGLE, API 30
+    if (sensor == null) return mapOf("foldable" to false, "hingeAngleDeg" to null)
+    val thread = HandlerThread("AstlyHinge").apply { start() }
+    // Written on the sensor thread, read here.
+    val angle = java.util.concurrent.atomic.AtomicReference<Float?>(null)
+    val listener = object : SensorEventListener {
+      override fun onSensorChanged(event: SensorEvent) {
+        angle.set(event.values.firstOrNull())
+      }
+
+      override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+    return try {
+      manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_FASTEST, Handler(thread.looper))
+      // The sensor reports on change only on some devices, but always sends its current value first.
+      var waited = 0
+      while (angle.get() == null && waited < 600) {
+        delay(40)
+        waited += 40
+      }
+      mapOf("foldable" to true, "hingeAngleDeg" to angle.get()?.toDouble())
+    } finally {
+      manager.unregisterListener(listener)
+      thread.quitSafely()
+    }
+  }
+
   /** Records every requested sensor that exists for durationMs. Missing sensors are left out. */
   suspend fun record(context: Context, requested: List<String>, durationMs: Int, rateHz: Int): List<Map<String, Any?>> {
     val manager = manager(context)

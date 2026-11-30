@@ -1,4 +1,26 @@
 import type { ExpoConfig } from 'expo/config';
+import { withAndroidManifest, type ConfigPlugin } from 'expo/config-plugins';
+
+// Apps that lock or manage phones (packages/shared/src/lock-apps.json). Android 11 and later
+// only tell an app whether another package is installed when the manifest names it in <queries>.
+const lockApps: { apps: { packageName: string }[] } = require('../../packages/shared/src/lock-apps.json');
+
+const withLockAppQueries: ConfigPlugin = (config) =>
+  withAndroidManifest(config, (manifestConfig) => {
+    const manifest = manifestConfig.modResults.manifest as typeof manifestConfig.modResults.manifest & {
+      queries?: { package?: { $: { 'android:name': string } }[] }[];
+    };
+    const queries = manifest.queries ?? [];
+    const block = queries[0] ?? {};
+    const existing = new Set((block.package ?? []).map((entry) => entry.$['android:name']));
+    block.package = [
+      ...(block.package ?? []),
+      ...lockApps.apps.filter((app) => !existing.has(app.packageName)).map((app) => ({ $: { 'android:name': app.packageName } })),
+    ];
+    queries[0] = block;
+    manifest.queries = queries;
+    return manifestConfig;
+  });
 
 // The ios/ and android/ folders are generated from this file by `expo prebuild`.
 // Every permission, usage string and entitlement belongs here, never in the native projects.
@@ -11,7 +33,7 @@ const plexMono = (weight: string) => `${fonts}/ibm-plex-mono/${weight}/IBMPlexMo
 const config: ExpoConfig = {
   name: 'Astly Check',
   slug: 'astly-check',
-  version: '0.2.0',
+  version: '0.3.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'astlycheck',
@@ -36,9 +58,9 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.astly.check',
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
-      backgroundColor: '#E6F4FE',
+      backgroundColor: '#FFFFFF',
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundImage: './assets/images/android-icon-background.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -74,7 +96,7 @@ const config: ExpoConfig = {
     [
       'expo-splash-screen',
       {
-        backgroundColor: '#208AEF',
+        backgroundColor: '#FFFFFF',
         image: './assets/images/splash-icon.png',
         imageWidth: 76,
       },
@@ -117,4 +139,4 @@ const config: ExpoConfig = {
   },
 };
 
-export default config;
+export default withLockAppQueries(config);

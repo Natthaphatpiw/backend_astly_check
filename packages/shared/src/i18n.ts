@@ -1,5 +1,5 @@
-import type { ResultSource, TestStatus } from './result';
-import type { Grade, ReportSummary } from './report';
+import { displayStatus, type DisplayStatus, type Grade, type LockSummary } from './report';
+import type { ResultSource, TestResult, TestStatus } from './result';
 import type { TestGroup } from './tests';
 
 /**
@@ -20,6 +20,20 @@ export const STATUS_TEXT: Record<TestStatus, Text> = {
 
 /** Shown instead of INCONCLUSIVE when the value was measured but has nothing to compare with. */
 export const REFERENCE_ONLY_TEXT: Text = { th: 'ยังไม่มีค่าอ้างอิง', en: 'No reference yet' };
+
+/** Shown instead of INCONCLUSIVE when lock or tampering signals were looked for and none found. */
+export const NO_SIGNAL_TEXT: Text = { th: 'ไม่พบสัญญาณ', en: 'None found' };
+
+export const DISPLAY_STATUS_TEXT: Record<DisplayStatus, Text> = {
+  ...STATUS_TEXT,
+  REFERENCE_ONLY: REFERENCE_ONLY_TEXT,
+  NO_SIGNAL: NO_SIGNAL_TEXT,
+};
+
+/** The word shown next to a result, in the app, the PDF and the web page alike. */
+export function statusLabel(result: TestResult, language: Language): string {
+  return DISPLAY_STATUS_TEXT[displayStatus(result)][language];
+}
 
 export const SOURCE_TEXT: Record<ResultSource, Text> = {
   AUTOMATIC: { th: 'แอพวัดเอง', en: 'Automatic' },
@@ -44,16 +58,37 @@ export const GROUP_TEXT: Record<TestGroup, Text> = {
 };
 
 export const GRADE_TEXT: Record<Grade, Text> = {
-  A: { th: 'สภาพดีมาก ไม่พบปัญหา', en: 'Very good, no issues found' },
+  A: { th: 'สภาพดีมาก ไม่พบปัญหาในรายการที่ตรวจ', en: 'Very good: no issues in the items tested' },
   B: { th: 'สภาพดี มีข้อควรตรวจซ้ำเล็กน้อย', en: 'Good, a few items to recheck' },
   C: { th: 'มีปัญหาบางจุด', en: 'Some problems found' },
   D: { th: 'พบปัญหาหลายจุด', en: 'Several problems found' },
 };
 
-export const LOCK_SUMMARY_TEXT: Record<ReportSummary['locks'], Text> = {
+export const LOCK_SUMMARY_TEXT: Record<LockSummary, Text> = {
   ready: { th: 'พร้อมส่งมอบ', en: 'Ready to hand over' },
-  not_ready: { th: 'ยังไม่พร้อม พบสัญญาณล็อก', en: 'Not ready: lock signals found' },
-  incomplete: { th: 'ตรวจไม่ครบ ยังไม่ได้เช็คด้วย IMEI', en: 'Incomplete: not checked by IMEI' },
+  partial: { th: 'ผู้ตรวจยืนยันแล้ว ยังไม่ได้เช็คด้วย IMEI', en: 'Confirmed by the inspector; not checked by IMEI' },
+  not_ready: { th: 'ยังไม่พร้อมส่งมอบ พบสัญญาณล็อก', en: 'Not ready: lock signals found' },
+  incomplete: { th: 'ยังตรวจไม่ครบ', en: 'Not fully checked' },
+};
+
+/** One sentence under the lock summary saying what it means and what to do next. */
+export const LOCK_SUMMARY_DETAIL: Record<LockSummary, Text> = {
+  ready: {
+    th: 'ผู้ตรวจยืนยันว่าออกจากบัญชีแล้ว และผู้ให้บริการ IMEI ไม่พบล็อก',
+    en: 'The inspector confirmed the accounts are removed and the IMEI provider found no lock.',
+  },
+  partial: {
+    th: 'ผู้ตรวจยืนยันว่าออกจากบัญชีในเครื่องแล้ว แอพไม่พบสัญญาณล็อก แต่ยังไม่ได้เช็ค blacklist และล็อกจากผู้ให้บริการด้วย IMEI',
+    en: 'The inspector confirmed the accounts are removed and no lock signal was found, but blacklist and provider locks were not checked by IMEI.',
+  },
+  not_ready: {
+    th: 'แอพพบสิ่งที่ทำให้ผู้อื่นล็อกหรือล้างเครื่องนี้ได้ ดูรายการด้านล่างและให้เจ้าของปลดออกก่อนรับเครื่อง',
+    en: 'Something on this phone lets someone else lock or erase it. See the items below and have the owner remove them first.',
+  },
+  incomplete: {
+    th: 'แอพไม่พบสัญญาณล็อก แต่ล็อกหลายแบบมองไม่เห็นจากแอพ ให้ตรวจบัญชีในเครื่องและเช็คด้วย IMEI ก่อนรับเครื่อง',
+    en: 'No lock signal was found, but many locks are invisible to an app. Check the accounts on the phone and the IMEI before accepting it.',
+  },
 };
 
 type TestText = { name: Text; how: Text };
@@ -161,7 +196,7 @@ export const TEST_TEXT: Record<string, TestText> = {
   },
   gyroscope: {
     name: { th: 'Gyroscope', en: 'Gyroscope' },
-    how: { th: 'หมุนเครื่อง แล้วดูว่าการหมุนที่ gyro วัดได้ตรงกับทิศแรงโน้มถ่วงและสนามแม่เหล็ก', en: 'While rotating, the measured rotation must explain how gravity and the magnetic field moved.' },
+    how: { th: 'หมุนเครื่อง แล้วดูว่าการหมุนที่ gyro วัดได้ตรงกับทิศแรงโน้มถ่วงที่ accelerometer วัด', en: 'While rotating, the measured rotation must explain how the accelerometer saw gravity move.' },
   },
   magnetometer: {
     name: { th: 'เข็มทิศ', en: 'Compass' },
@@ -197,7 +232,10 @@ export const TEST_TEXT: Record<string, TestText> = {
   },
   camera_lens: {
     name: { th: 'กล้อง', en: 'Camera' },
-    how: { th: 'เปิดทีละเลนส์ ตรวจว่ามีภาพ ความคม 9 ช่อง การโฟกัส และจุดมืดบนภาพพื้นเรียบ', en: 'Opens each lens and checks frames, sharpness in 9 regions, focus, and dark spots on a plain surface.' },
+    how: {
+      th: 'เปิดทีละเลนส์ ตรวจว่ามีภาพ ภาพไม่ค้าง คมพอ โฟกัสปรับได้ แล้วถ่ายพื้นเรียบขณะขยับเครื่องเพื่อหาจุดมืดที่อยู่กับที่ ภาพไม่ถูกบันทึก',
+      en: 'Opens each lens and checks for live frames, sharpness and focus, then shoots a plain surface while the phone moves to find dark spots that stay put. No image is kept.',
+    },
   },
   flashlight: {
     name: { th: 'ไฟฉาย', en: 'Flashlight' },
@@ -207,9 +245,37 @@ export const TEST_TEXT: Record<string, TestText> = {
     name: { th: 'สัญญาณล็อกบนเครื่อง', en: 'Lock signals on the device' },
     how: { th: 'หาแอพผู้ดูแลเครื่อง device owner ข้อจำกัดห้ามรีเซ็ต และแอพของผู้ให้สินเชื่อ', en: 'Looks for device admins, a device owner, reset restrictions and lender apps.' },
   },
+  lock_finance: {
+    name: { th: 'ล็อกผ่อนและล็อกจากผู้ให้สินเชื่อ', en: 'Installment and lender locks' },
+    how: {
+      th: 'หา Samsung Knox Guard, Android Device Lock และแอพล็อกเครื่องของร้านผ่อนที่รู้จัก ว่าติดตั้งหรือมีสิทธิ์ควบคุมเครื่องอยู่หรือไม่',
+      en: 'Looks for Samsung Knox Guard, Android Device Lock and known financing lock apps that are installed or control the phone.',
+    },
+  },
+  lock_management: {
+    name: { th: 'การควบคุมโดยองค์กร (MDM)', en: 'Organisation management (MDM)' },
+    how: {
+      th: 'หา device owner, work profile, แอพที่มีสิทธิ์ผู้ดูแลเครื่อง และข้อจำกัด เช่น ห้ามรีเซ็ตเครื่อง',
+      en: 'Looks for a device owner, a work profile, device admin apps and restrictions such as a blocked factory reset.',
+    },
+  },
+  lock_sim: {
+    name: { th: 'ล็อกเครือข่าย (ซิม)', en: 'Carrier (SIM) lock' },
+    how: {
+      th: 'อ่านสถานะซิมจากระบบ ระบบจะบอกว่าติดล็อกก็ต่อเมื่อใส่ซิมของค่ายอื่นแล้วถูกปฏิเสธ',
+      en: 'Reads the SIM state. The system only reports a lock when a SIM of another carrier is refused.',
+    },
+  },
+  lock_account: {
+    name: { th: 'บัญชีในเครื่อง (ผู้ตรวจยืนยัน)', en: 'Accounts on the phone (inspector check)' },
+    how: {
+      th: 'ผู้ตรวจเปิดหน้าบัญชีใน Settings แล้วยืนยันว่าออกจากบัญชี Google และบัญชีของผู้ผลิตแล้ว แอพไม่อ่านรายชื่อบัญชีและไม่ขอรหัสผ่าน',
+      en: 'The inspector opens the accounts page in Settings and confirms the Google and manufacturer accounts are removed. The app reads no account and asks for no password.',
+    },
+  },
   imei_lock_check: {
-    name: { th: 'เช็คล็อกด้วย IMEI', en: 'IMEI lock check' },
-    how: { th: 'ส่ง IMEI ให้ผู้ให้บริการภายนอกเช็ค Find My, MDM และ blacklist', en: 'Sends the IMEI to an outside provider for Find My, MDM and blacklist status.' },
+    name: { th: 'เช็ค blacklist และล็อกด้วย IMEI', en: 'IMEI blacklist and lock check' },
+    how: { th: 'ส่ง IMEI ให้ผู้ให้บริการภายนอกเช็ค Find My, MDM, Knox Guard และ blacklist', en: 'Sends the IMEI to an outside provider for Find My, MDM, Knox Guard and blacklist status.' },
   },
 };
 
@@ -292,9 +358,32 @@ export const REASON_TEXT: Record<string, Text> = {
   pressure_out_of_range: { th: 'ความกดอากาศอยู่นอกช่วงปกติ', en: 'Pressure is outside the normal range.' },
   motion_test_not_done: { th: 'ยังไม่ได้ทดสอบโดยหมุนเครื่อง', en: 'The rotation test was not done.' },
   not_enough_motion: { th: 'หมุนเครื่องน้อยเกินไป', en: 'Not enough rotation.' },
-  motion_inconsistent: { th: 'ค่าที่วัดได้ไม่สอดคล้องกับเซ็นเซอร์อื่น', en: 'Readings disagree with the other sensors.' },
+  motion_inconsistent: { th: 'การหมุนที่วัดได้ไม่ตรงกับทิศแรงโน้มถ่วง ลองตรวจซ้ำโดยถือเครื่องตั้งขึ้นแล้วหมุน', en: 'The measured rotation does not match gravity. Retry holding the phone upright while turning it.' },
+  compass_needs_calibration: { th: 'เข็มทิศตอบสนองปกติ แต่ทิศคลาดจาก gyroscope ควรปรับเทียบโดยหมุนเครื่องเป็นเลข 8 หรือเอาออกจากเคสแม่เหล็ก', en: 'The compass responds, but its heading is off from the gyroscope. Calibrate with a figure-of-eight motion or remove a magnetic case.' },
+  far_not_seen: { th: 'จับระยะใกล้ได้ แต่ยังไม่เห็นค่ากลับเป็นไกลก่อนไปขั้นถัดไป', en: 'Near was detected; the value had not returned to far before the next step.' },
+  fold_one_screen_read: { th: 'เครื่องพับได้ ค่านี้เป็นของจอที่เปิดอยู่ตอนตรวจ', en: 'Foldable: these values are for the screen in use during the inspection.' },
+  fold_other_screen_not_tested: { th: 'ยังไม่ได้ตรวจจออีกด้านของเครื่องพับ', en: 'The other screen of this foldable was not tested.' },
+  spots_need_motion: { th: 'พบจุดมืดในภาพ แต่ภาพไม่ขยับระหว่างถ่าย จึงแยกไม่ได้ว่าจุดอยู่บนเลนส์หรือบนพื้นผิว ลองใหม่โดยขยับเครื่องช้า ๆ', en: 'A dark spot was seen, but the image did not move, so it may be on the surface rather than the lens. Retry while moving the phone slowly.' },
+  spot_check_skipped: { th: 'ยังไม่ได้ถ่ายพื้นเรียบเพื่อหาจุดมืด', en: 'The plain-surface check for dark spots was not done.' },
+  knox_guard_active: { th: 'Samsung Knox Guard ทำงานอยู่ เครื่องผูกกับผู้ให้สินเชื่อหรือผู้ขาย ซึ่งล็อกเครื่องจากระยะไกลได้ถ้าค้างชำระ', en: 'Samsung Knox Guard is active: the phone is tied to a lender or seller who can lock it remotely if payments stop.' },
+  knox_guard_locked: { th: 'Samsung Knox Guard ล็อกเครื่องนี้อยู่', en: 'Samsung Knox Guard has locked this phone.' },
+  knox_guard_state_unknown: { th: 'Samsung Knox Guard (Device Services) มีสิทธิ์ผู้ดูแลเครื่อง ซึ่งพบในเครื่องที่ซื้อแบบผ่อนหรือติดสัญญา แอพอ่านไม่ได้ว่ายังผูกสัญญาอยู่หรือไม่ ให้ดูที่ Settings > About phone > Status information > Device Services และขอหลักฐานปิดยอดจากเจ้าของ', en: 'Samsung Knox Guard (Device Services) is a device admin, as on phones bought on installment or contract. The app cannot read whether the contract is still open: check Settings > About phone > Status information > Device Services and ask the owner for proof of settlement.' },
+  knox_guard_completed: { th: 'เครื่องเคยลงทะเบียน Knox Guard และสถานะเป็นสิ้นสุดแล้ว', en: 'This phone was enrolled in Knox Guard and the state is now completed.' },
+  knox_guard_not_enrolled: { th: 'Knox Guard อยู่ในสถานะที่ไม่ได้ควบคุมเครื่อง', en: 'Knox Guard is in a state that does not control the phone.' },
+  finance_admin_active: { th: 'แอพล็อกเครื่องของผู้ให้สินเชื่อมีสิทธิ์ควบคุมเครื่องอยู่ มักพบในเครื่องที่ผ่อนหรือติดสัญญา ขอหลักฐานปิดยอดจากเจ้าของ', en: 'A lender’s lock app controls this phone, as on financed or contract devices. Ask the owner for proof of settlement.' },
+  finance_lock_may_be_hidden: { th: 'ล็อกผ่อนระดับผู้ผลิตของบางยี่ห้อมองไม่เห็นจากแอพ', en: 'Some manufacturer-level finance locks are invisible to an app.' },
+  no_lock_signal: { th: 'ไม่พบสัญญาณบนเครื่อง ซึ่งยังไม่ใช่การยืนยันว่าเครื่องไม่ติดล็อก', en: 'No signal found on the phone. That does not confirm the phone is unlocked.' },
+  work_profile_present: { th: 'มี work profile หรือเครื่องเป็นขององค์กร', en: 'A work profile exists or the phone belongs to an organisation.' },
+  mdm_app_installed: { th: 'มีแอพจัดการเครื่องขององค์กรติดตั้งอยู่ แต่ยังไม่มีสิทธิ์ควบคุมเครื่อง', en: 'An organisation’s management app is installed but does not control the phone.' },
+  sim_network_locked: { th: 'ซิมที่ใส่อยู่ถูกปฏิเสธ เครื่องติดล็อกเครือข่าย', en: 'The inserted SIM was refused: the phone is locked to a carrier.' },
+  sim_restricted: { th: 'ซิมถูกระงับหรือถูกจำกัดการใช้งาน', en: 'The SIM is disabled or restricted.' },
+  sim_lock_needs_other_carrier: { th: 'ซิมที่ใส่อยู่ใช้งานได้ จะรู้ว่าติดล็อกเครือข่ายหรือไม่ต้องลองใส่ซิมของค่ายอื่น', en: 'The inserted SIM works. Only a SIM from another carrier can show a carrier lock.' },
+  account_check_not_done: { th: 'ผู้ตรวจยังไม่ได้ยืนยันเรื่องบัญชีในเครื่อง', en: 'The inspector has not checked the accounts on the phone.' },
+  account_still_signed_in: { th: 'ยังมีบัญชีอยู่ในเครื่อง หลังล้างเครื่องระบบจะถามรหัสของบัญชีเดิม ให้เจ้าของออกจากบัญชีก่อนส่งมอบ', en: 'An account is still signed in. After a reset the phone will ask for it; the owner must sign out before handing it over.' },
+  inspector_confirmed_signed_out: { th: 'ผู้ตรวจยืนยันว่าไม่มีบัญชี Google หรือบัญชีผู้ผลิตเหลือในเครื่อง', en: 'The inspector confirmed no Google or manufacturer account remains on the phone.' },
+  screen_lock_still_set: { th: 'ยังตั้งรหัสล็อกหน้าจออยู่ ให้เจ้าของปลดออกก่อนส่งมอบ', en: 'A screen lock is still set; the owner should remove it before handing over.' },
   not_detected_after_cover: { th: 'บังแล้วค่าไม่เปลี่ยน', en: 'No change when covered.' },
-  too_dark_to_test: { th: 'ห้องมืดเกินไปจะวัดได้', en: 'Too dark to test.' },
+  too_dark_to_test: { th: 'ค่าแสงเริ่มต้นต่ำเกินไปจนวัดการลดลงไม่ได้ ลองตรวจซ้ำในที่สว่าง', en: 'The starting light level was too low to see a drop. Retry in a bright place.' },
   dead_zones: { th: 'มีบางช่องบนจอที่แตะไม่ติด', en: 'Some areas of the screen do not respond.' },
   multitouch_not_detected: { th: 'จับการแตะหลายนิ้วพร้อมกันไม่ได้', en: 'Multi-touch was not detected.' },
   multitouch_not_tested: { th: 'ยังไม่ได้ทดสอบการแตะหลายนิ้ว', en: 'Multi-touch was not tested.' },
@@ -316,7 +405,7 @@ export const REASON_TEXT: Record<string, Text> = {
   blurry: { th: 'ภาพเบลอ เลนส์อาจสกปรกหรือเสียหาย', en: 'Blurry; the lens may be dirty or damaged.' },
   uneven_sharpness: { th: 'บางส่วนของภาพเบลอกว่าส่วนอื่น อาจมีรอยหรือคราบ', en: 'One region is much blurrier; there may be a mark or smudge.' },
   focus_not_changing: { th: 'สั่งโฟกัสแล้วความคมไม่เปลี่ยน', en: 'Sharpness did not change when focusing.' },
-  dark_spots: { th: 'พบจุดมืดบนภาพพื้นเรียบ อาจเป็นฝุ่นหรือเลนส์เสีย', en: 'Dark spots on a plain surface: dust or a damaged lens.' },
+  dark_spots: { th: 'พบจุดมืดที่อยู่ตำแหน่งเดิมแม้ขยับเครื่อง อาจเป็นฝุ่นในกล้องหรือเซ็นเซอร์เสีย', en: 'A dark spot stayed in place while the phone moved: dust inside the camera or a sensor defect.' },
   surface_not_flat: { th: 'พื้นที่เล็งไม่เรียบพอจะหาจุดมืด', en: 'The surface was not plain enough to look for spots.' },
   already_plugged: { th: 'เสียบชาร์จอยู่ตั้งแต่เริ่มตรวจ', en: 'Already charging when the inspection started.' },
   charger_not_detected: { th: 'ไม่เห็นการชาร์จ', en: 'Charging was not detected.' },
@@ -326,7 +415,7 @@ export const REASON_TEXT: Record<string, Text> = {
   restriction_no_factory_reset: { th: 'ถูกตั้งค่าห้ามรีเซ็ตเครื่อง', en: 'Factory reset is blocked.' },
   restrictions_present: { th: 'มีข้อจำกัดที่ผู้ดูแลระบบตั้งไว้', en: 'Restrictions set by an administrator.' },
   kiosk_app_present: { th: 'พบแอพล็อกของผู้ให้สินเชื่อ (Device Lock)', en: 'A financing lock app is registered (Device Lock).' },
-  lender_app_present: { th: 'พบแอพของผู้ให้สินเชื่อ', en: 'A lender app is installed.' },
+  lender_app_present: { th: 'พบแอพของผู้ให้สินเชื่อติดตั้งอยู่ เครื่องอาจอยู่ระหว่างผ่อน ขอหลักฐานปิดยอดจากเจ้าของ', en: 'A lender’s app is installed. The phone may be on an installment plan; ask the owner for proof of settlement.' },
   not_finding_lock_is_not_pass: { th: 'ไม่พบสัญญาณล็อกบนเครื่อง แต่ล็อกบางแบบมองไม่เห็นจากแอพ ต้องเช็คด้วย IMEI', en: 'No lock signals found, but some locks are invisible to apps; check by IMEI.' },
   not_readable_on_platform: { th: 'ระบบนี้ไม่เปิดให้แอพอ่านสถานะล็อก', en: 'This platform does not expose lock status.' },
   provider_not_connected: { th: 'ยังไม่ได้เชื่อมกับผู้ให้บริการเช็ค IMEI', en: 'No IMEI provider is connected yet.' },
@@ -357,8 +446,8 @@ export const METRIC_TEXT: Record<string, MetricLabel> = {
   cores: { th: 'จำนวนคอร์', en: 'Cores' },
   abi: { th: 'สถาปัตยกรรม', en: 'ABI' },
   maxFreqMHz: { th: 'ความถี่สูงสุด', en: 'Max frequency', unit: 'MHz' },
-  threadsChecked: { th: 'ผลที่ตรวจ', en: 'Results checked' },
-  wrongResults: { th: 'ผลที่ผิด', en: 'Wrong results' },
+  threadsChecked: { th: 'รอบคำนวณที่ตรวจ', en: 'Runs checked' },
+  wrongResults: { th: 'รอบที่คำนวณผิด', en: 'Wrong runs' },
   singleThreadMs: { th: 'คอร์เดียว', en: 'Single core', unit: 'ms' },
   multiThreadMs: { th: 'ทุกคอร์', en: 'All cores', unit: 'ms' },
   threads: { th: 'จำนวนเธรด', en: 'Threads' },
@@ -372,6 +461,7 @@ export const METRIC_TEXT: Record<string, MetricLabel> = {
   writeMBps: { th: 'ความเร็วเขียน', en: 'Write speed', unit: 'MB/s' },
   readMBps: { th: 'ความเร็วอ่าน', en: 'Read speed', unit: 'MB/s' },
   match: { th: 'ข้อมูลตรงกัน', en: 'Data matched' },
+  screen: { th: 'จอที่ตรวจ', en: 'Screen' },
   resolution: { th: 'ความละเอียด', en: 'Resolution' },
   densityDpi: { th: 'ความหนาแน่น', en: 'Density', unit: 'dpi' },
   diagonalInches: { th: 'ขนาดจอ', en: 'Diagonal', unit: 'in' },
@@ -465,12 +555,23 @@ export const METRIC_TEXT: Record<string, MetricLabel> = {
   works: { th: 'ใช้งานได้', en: 'Works' },
   types: { th: 'ชนิด', en: 'Types' },
   enrolled: { th: 'ลงทะเบียนแล้ว', en: 'Enrolled' },
+  equivFocalMm: { th: 'ทางยาวโฟกัสเทียบ 35 มม.', en: '35 mm equivalent', unit: 'mm' },
+  megapixels: { th: 'ความละเอียดเซ็นเซอร์', en: 'Sensor', unit: 'MP' },
   frames: { th: 'จำนวนภาพที่ได้', en: 'Frames' },
   brightness: { th: 'ความสว่าง', en: 'Brightness' },
   sharpness: { th: 'ความคม', en: 'Sharpness' },
   uniformity: { th: 'ความสม่ำเสมอของความคม', en: 'Sharpness uniformity' },
   focusRange: { th: 'ความคมเปลี่ยนตามโฟกัส', en: 'Focus response' },
-  spots: { th: 'จุดมืด', en: 'Dark spots' },
+  spots: { th: 'จุดมืดที่อยู่กับที่', en: 'Fixed dark spots' },
+  micSource: { th: 'โหมดไมค์ที่ใช้วัด', en: 'Microphone mode' },
+  financeAdmins: { th: 'แอพล็อกที่ควบคุมเครื่อง', en: 'Lock apps in control' },
+  knoxGuardState: { th: 'สถานะ Knox Guard', en: 'Knox Guard state' },
+  workProfile: { th: 'Work profile', en: 'Work profile' },
+  mdmApps: { th: 'แอพจัดการเครื่องที่ติดตั้ง', en: 'Management apps installed' },
+  organizationOwned: { th: 'เครื่องขององค์กร', en: 'Organisation-owned' },
+  simStates: { th: 'สถานะซิม', en: 'SIM states' },
+  accountsRemoved: { th: 'ออกจากบัญชีแล้ว', en: 'Accounts removed' },
+  screenLockSet: { th: 'ตั้งล็อกหน้าจออยู่', en: 'Screen lock set' },
   deviceOwner: { th: 'Device owner', en: 'Device owner' },
   deviceAdmins: { th: 'แอพผู้ดูแลเครื่อง', en: 'Device admins' },
   restrictions: { th: 'ข้อจำกัด', en: 'Restrictions' },
@@ -508,9 +609,12 @@ export const HEADLINE_METRICS: Record<string, string[]> = {
   barometer: ['pressureHpa'],
   light_sensor: ['startLux', 'lowestLux'],
   biometric: ['types'],
-  camera_lens: ['sharpness', 'spots'],
+  camera_lens: ['megapixels', 'sharpness'],
   flashlight: ['deltaLuma'],
   lock_signals: ['deviceOwner', 'deviceAdmins', 'restrictions'],
+  lock_finance: ['financeAdmins', 'knoxGuardState', 'lenderApps', 'kioskApps'],
+  lock_management: ['deviceOwner', 'workProfile', 'deviceAdmins', 'restrictions'],
+  lock_sim: ['simStates'],
 };
 
 /** "Label value · Label value" for the line under a result, or '' when nothing is worth showing. */
@@ -533,6 +637,49 @@ export function testName(testId: string, language: Language): string {
   return TEST_TEXT[testId]?.name[language] ?? testId;
 }
 
+const FACING_TEXT: Record<string, Text> = {
+  back: { th: 'กล้องหลัง', en: 'Back camera' },
+  front: { th: 'กล้องหน้า', en: 'Front camera' },
+  external: { th: 'กล้องภายนอก', en: 'External camera' },
+};
+
+const SCREEN_TEXT: Record<string, Text> = {
+  cover: { th: 'จอนอก', en: 'Cover screen' },
+  inner: { th: 'จอใน', en: 'Inner screen' },
+};
+
+/** Lens type from the 35 mm equivalent focal length. */
+function lensRole(equivFocalMm: number, language: Language): string {
+  if (equivFocalMm < 20) return language === 'th' ? 'มุมกว้างพิเศษ' : 'ultra-wide';
+  if (equivFocalMm < 36) return language === 'th' ? 'มุมกว้าง' : 'wide';
+  if (equivFocalMm < 60) return language === 'th' ? 'ระยะปกติ' : 'standard';
+  return language === 'th' ? 'เทเล' : 'telephoto';
+}
+
+/**
+ * The name of a result as people read it. Results with a subject get it in words: a camera
+ * lens stored as "back 5.4mm f/1.8 #5" reads "กล้องหลัง มุมกว้าง (23 มม.)", and the screens of
+ * a foldable read "จอสัมผัส · จอนอก".
+ */
+export function resultTitle(result: Pick<TestResult, 'testId' | 'subject' | 'metrics'>, language: Language): string {
+  const name = testName(result.testId, language);
+  const subject = result.subject;
+  if (!subject) return name;
+  if (result.testId === 'camera_lens') {
+    const [facing, ...rest] = subject.split(' ');
+    const base = FACING_TEXT[facing ?? '']?.[language] ?? name;
+    const equiv = result.metrics.equivFocalMm;
+    if (typeof equiv === 'number' && equiv > 0) {
+      // Rounded once, so the role and the number can never disagree at a boundary.
+      const mm = Math.round(equiv);
+      return `${base} ${lensRole(mm, language)} (${mm} ${language === 'th' ? 'มม.' : 'mm'})`;
+    }
+    return [base, ...rest.filter((part) => !part.startsWith('#'))].join(' ');
+  }
+  const screen = SCREEN_TEXT[subject]?.[language];
+  return screen ? `${name} · ${screen}` : `${name} · ${subject}`;
+}
+
 export function testHow(testId: string, language: Language): string {
   return TEST_TEXT[testId]?.how[language] ?? '';
 }
@@ -547,6 +694,7 @@ export function formatMetric(key: string, value: unknown, language: Language): {
   const unit = METRIC_TEXT[key]?.unit;
   let text: string;
   if (value == null) text = language === 'th' ? 'ไม่มีข้อมูล' : 'n/a';
+  else if (key === 'screen' && typeof value === 'string' && SCREEN_TEXT[value]) text = SCREEN_TEXT[value][language];
   else if (typeof value === 'boolean') text = value ? (language === 'th' ? 'ใช่' : 'Yes') : language === 'th' ? 'ไม่' : 'No';
   else text = unit && typeof value === 'number' ? `${value} ${unit}` : unit && typeof value === 'string' && key === 'refreshRates' ? `${value} ${unit}` : String(value);
   return { label, value: text };

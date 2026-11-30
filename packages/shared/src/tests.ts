@@ -74,8 +74,10 @@ export interface TestDefinition {
   platforms: readonly Platform[];
   /** Hardware condition, used for the overall grade. Identity and lock results are reported apart. */
   countsForGrade: boolean;
-  /** One result per subject (camera lenses) instead of one result in total. */
+  /** One result per subject (camera lenses, the two screens of a foldable) instead of one in total. */
   perSubject?: boolean;
+  /** Kept so reports saved by an older app still render; new inspections do not produce it. */
+  legacy?: boolean;
 }
 
 const both = ['android', 'ios'] as const;
@@ -92,8 +94,8 @@ export const TEST_CATALOG = [
   { id: 'storage_read_write', phase: 0, group: 'performance', bestSource: 'AUTOMATIC', referenceItem: 'storage_read_write', platforms: both, countsForGrade: true },
 
   { id: 'display_spec', phase: 0, group: 'display', bestSource: 'AUTOMATIC', referenceItem: 'display_spec', platforms: both, countsForGrade: true },
-  { id: 'display_panel', phase: 2, group: 'display', bestSource: 'USER_CONFIRMED', referenceItem: 'display_spec', platforms: both, countsForGrade: true },
-  { id: 'touchscreen', phase: 2, group: 'display', bestSource: 'INTERACTIVE', referenceItem: 'touchscreen', platforms: both, countsForGrade: true },
+  { id: 'display_panel', phase: 2, group: 'display', bestSource: 'USER_CONFIRMED', referenceItem: 'display_spec', platforms: both, countsForGrade: true, perSubject: true },
+  { id: 'touchscreen', phase: 2, group: 'display', bestSource: 'INTERACTIVE', referenceItem: 'touchscreen', platforms: both, countsForGrade: true, perSubject: true },
   { id: 'ghost_touch', phase: 1, group: 'display', bestSource: 'AUTOMATIC', referenceItem: null, platforms: both, countsForGrade: true },
 
   { id: 'battery', phase: 0, group: 'battery', bestSource: 'AUTOMATIC', referenceItem: 'battery', platforms: both, countsForGrade: true },
@@ -126,8 +128,13 @@ export const TEST_CATALOG = [
   { id: 'camera_lens', phase: 2, group: 'camera', bestSource: 'AUTOMATIC', referenceItem: 'camera', platforms: both, countsForGrade: true, perSubject: true },
   { id: 'flashlight', phase: 1, group: 'camera', bestSource: 'AUTOMATIC', referenceItem: null, platforms: both, countsForGrade: true },
 
-  { id: 'lock_signals', phase: 0, group: 'locks', bestSource: 'AUTOMATIC', referenceItem: null, platforms: ['android'], countsForGrade: false },
+  // Locks and ownership, strongest evidence last (docs/plan.md, "ล็อกและภาระผูกพันของเครื่อง").
+  { id: 'lock_finance', phase: 0, group: 'locks', bestSource: 'AUTOMATIC', referenceItem: null, platforms: ['android'], countsForGrade: false },
+  { id: 'lock_management', phase: 0, group: 'locks', bestSource: 'AUTOMATIC', referenceItem: null, platforms: ['android'], countsForGrade: false },
+  { id: 'lock_sim', phase: 0, group: 'locks', bestSource: 'AUTOMATIC', referenceItem: null, platforms: ['android'], countsForGrade: false },
+  { id: 'lock_account', phase: 3, group: 'locks', bestSource: 'USER_CONFIRMED', referenceItem: null, platforms: both, countsForGrade: false },
   { id: 'imei_lock_check', phase: 3, group: 'locks', bestSource: 'THIRD_PARTY', referenceItem: null, platforms: both, countsForGrade: false },
+  { id: 'lock_signals', phase: 0, group: 'locks', bestSource: 'AUTOMATIC', referenceItem: null, platforms: ['android'], countsForGrade: false, legacy: true },
 ] as const satisfies readonly TestDefinition[];
 
 export type TestId = (typeof TEST_CATALOG)[number]['id'];
@@ -136,6 +143,7 @@ export function getTestDefinition(id: string): TestDefinition | undefined {
   return TEST_CATALOG.find((test) => test.id === id);
 }
 
+/** Tests a new inspection on this platform should produce. */
 export function testsForPlatform(platform: Platform): TestDefinition[] {
-  return TEST_CATALOG.filter((test) => (test.platforms as readonly Platform[]).includes(platform));
+  return (TEST_CATALOG as readonly TestDefinition[]).filter((test) => !test.legacy && test.platforms.includes(platform));
 }

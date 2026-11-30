@@ -5,11 +5,33 @@ import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type
 
 import { evaluateDisplayPanel, evaluateTouchscreen } from '@astly/shared';
 
+import { Fingerprint, Palette, Smartphone } from 'lucide-react-native';
+
 import { useT } from '../../i18n/language';
-import { Button, Card, Text } from '../../ui/kit';
+import { Button, Card, Notice, Text } from '../../ui/kit';
 import { useColors } from '../../ui/theme';
+import { currentFoldScreen } from '../phase0';
+import type { FoldScreen } from '../session';
 import { StepLayout } from '../StepLayout';
 import type { StepProps } from './basic';
+
+/** A step that tests one screen: on a foldable `screen` says which, and results carry it as subject. */
+type ScreenStepProps = StepProps & { screen?: FoldScreen | null };
+
+/**
+ * The subject for a display result. On a foldable it is the screen being tested: the one asked
+ * for, or the one lit when the step started.
+ */
+function useScreenSubject(session: StepProps['session'], requested: FoldScreen | null | undefined): { current: FoldScreen | null } {
+  const subject = useRef<FoldScreen | null>(requested ?? null);
+  useEffect(() => {
+    if (requested || !session.foldable) return;
+    void currentFoldScreen(session).then((screen) => {
+      subject.current = screen;
+    });
+  }, [session, requested]);
+  return subject;
+}
 
 /** Hides the status and navigation bars while mounted, so the whole panel can be tested. */
 function useImmersive(active: boolean) {
@@ -24,9 +46,10 @@ function useImmersive(active: boolean) {
 
 const CELL_DP = 58;
 
-export function TouchStep({ session, chrome, onDone }: StepProps) {
+export function TouchStep({ session, chrome, onDone, screen }: ScreenStepProps) {
   const t = useT();
   const colors = useColors();
+  const subject = useScreenSubject(session, screen);
   const [phase, setPhase] = useState<'intro' | 'grid' | 'multi'>('intro');
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [covered, setCovered] = useState<Uint8Array>(new Uint8Array(0));
@@ -59,7 +82,8 @@ export function TouchStep({ session, chrome, onDone }: StepProps) {
         userGaveUp,
         skipped,
         multiTouchSkipped,
-      })
+      }),
+      subject.current
     );
     onDone();
   };
@@ -112,7 +136,8 @@ export function TouchStep({ session, chrome, onDone }: StepProps) {
     return (
       <StepLayout
         chrome={chrome}
-        title={t('touch_title')}
+        icon={Fingerprint}
+        title={screen ? `${t('touch_title')} · ${t(screen === 'inner' ? 'fold_inner' : 'fold_cover')}` : t('touch_title')}
         body={t('touch_body')}
         footer={
           <>
@@ -154,7 +179,7 @@ export function TouchStep({ session, chrome, onDone }: StepProps) {
                 height: cellH,
                 borderWidth: StyleSheet.hairlineWidth,
                 borderColor: colors.line,
-                backgroundColor: covered[i] ? colors.accent : 'transparent',
+                backgroundColor: covered[i] ? colors.green : 'transparent',
               }}
             />
           ))
@@ -197,7 +222,7 @@ function MultiTouch({ count, onDone }: { count: number; onDone: (skipped: boolea
       <Text variant="title" style={{ textAlign: 'center' }}>
         {t('touch_multi')}
       </Text>
-      <Text variant="heading" color={colors.accent}>
+      <Text variant="heading" color={colors.brand}>
         {t('touch_multi_count', { n: count })}
       </Text>
       <Pressable onPress={() => onDone(true)} style={styles.controlButton}>
@@ -211,14 +236,15 @@ function MultiTouch({ count, onDone }: { count: number; onDone: (skipped: boolea
 
 const PANEL_COLORS = ['#FFFFFF', '#000000', '#FF0000', '#00FF00', '#0000FF', '#808080'];
 
-export function DisplayStep({ session, chrome, onDone }: StepProps) {
+export function DisplayStep({ session, chrome, onDone, screen }: ScreenStepProps) {
   const t = useT();
+  const subject = useScreenSubject(session, screen);
   const [phase, setPhase] = useState<'intro' | 'colors' | 'ask'>('intro');
   const [index, setIndex] = useState(0);
   useImmersive(phase === 'colors');
 
   const answer = (answered: boolean, defectsSeen: boolean) => {
-    session.setResult('display_panel', evaluateDisplayPanel({ answered, defectsSeen }));
+    session.setResult('display_panel', evaluateDisplayPanel({ answered, defectsSeen }), subject.current);
     onDone();
   };
 
@@ -257,7 +283,8 @@ export function DisplayStep({ session, chrome, onDone }: StepProps) {
   return (
     <StepLayout
       chrome={chrome}
-      title={t('disp_title')}
+      icon={Palette}
+      title={screen ? `${t('disp_title')} · ${t(screen === 'inner' ? 'fold_inner' : 'fold_cover')}` : t('disp_title')}
       body={t('disp_body')}
       footer={
         <>
@@ -266,6 +293,53 @@ export function DisplayStep({ session, chrome, onDone }: StepProps) {
         </>
       }
     />
+  );
+}
+
+/**
+ * Foldables only: the touch and colour tests ran on the screen that was lit. This step offers
+ * to repeat them on the other one, and waits until the phone has actually been opened or shut.
+ */
+export function FoldStep({ session, chrome, onDone, onOtherScreen }: StepProps & { onOtherScreen: (screen: FoldScreen) => void }) {
+  const t = useT();
+  const tested: FoldScreen | null = session.getResult('touchscreen', 'inner') || session.getResult('display_panel', 'inner') ? 'inner' : session.getResult('touchscreen', 'cover') || session.getResult('display_panel', 'cover') ? 'cover' : null;
+  const [lit, setLit] = useState<FoldScreen | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      const screen = await currentFoldScreen(session);
+      if (alive) setLit(screen);
+    };
+    void poll();
+    const timer = setInterval(poll, 600);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [session]);
+
+  const other: FoldScreen = tested === 'inner' ? 'cover' : 'inner';
+  const ready = lit === other;
+  return (
+    <StepLayout
+      chrome={chrome}
+      icon={Smartphone}
+      title={t('fold_title')}
+      body={t(other === 'inner' ? 'fold_body_open' : 'fold_body_close')}
+      footer={
+        <>
+          <Button label={t(other === 'inner' ? 'fold_test_inner' : 'fold_test_cover')} disabled={!ready} onPress={() => onOtherScreen(other)} />
+          <Button label={t('fold_skip')} kind="ghost" onPress={onDone} />
+        </>
+      }>
+      <Notice
+        icon={Smartphone}
+        tone={ready ? 'pass' : 'brand'}
+        title={ready ? t('fold_ready') : t(other === 'inner' ? 'fold_waiting_open' : 'fold_waiting_close')}
+        body={t('fold_why')}
+      />
+    </StepLayout>
   );
 }
 

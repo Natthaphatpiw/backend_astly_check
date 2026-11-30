@@ -8,33 +8,38 @@ import {
   evaluateDisplaySpec,
   evaluateIntegrity,
   evaluateLocation,
-  evaluateLockSignals,
+  evaluateLockFinance,
+  evaluateLockManagement,
+  evaluateLockSim,
   evaluateMemory,
   evaluateMobileNetwork,
   evaluateOs,
   evaluateStorage,
   evaluateStorageReadWrite,
   evaluateWifi,
+  LOCK_APP_PACKAGES,
   notTested,
 } from '@astly/shared';
 
 import { diagnostics, type PingResult } from '../../modules/astly-diagnostics';
 import { PING_URL } from '../config';
-import type { InspectionSession } from './session';
+import { foldScreenFromAngle, type FoldScreen, type InspectionSession } from './session';
 
 const GNSS_DURATION_MS = 40_000;
 
 /** Facts that every later step needs: read before anything else starts. */
 export async function readDeviceFacts(session: InspectionSession): Promise<void> {
   const d = diagnostics();
-  const [info, sensors, audio, vibrator, nfc, cameras] = await Promise.all([
+  const [info, sensors, audio, vibrator, nfc, cameras, fold] = await Promise.all([
     d.getDeviceInfo(),
     d.getSensorList(),
     d.getAudioRouting(),
     d.getVibratorInfo(),
     d.getNfcState(),
     d.getCameraList().catch(() => []),
+    d.getFoldState().catch(() => ({ foldable: false, hingeAngleDeg: null })),
   ]);
+  session.foldable = fold.foldable;
   session.device = info;
   session.sensors = sensors;
   session.audio = audio;
@@ -42,6 +47,15 @@ export async function readDeviceFacts(session: InspectionSession): Promise<void>
   session.nfc = nfc;
   session.cameras = cameras;
   session.changed();
+}
+
+/** Which screen of a foldable is lit right now; null on ordinary phones or when the hinge is unreadable. */
+export async function currentFoldScreen(session: InspectionSession): Promise<FoldScreen | null> {
+  if (!session.foldable) return null;
+  const fold = await diagnostics()
+    .getFoldState()
+    .catch(() => null);
+  return foldScreenFromAngle(fold?.hingeAngleDeg ?? null);
 }
 
 /**
@@ -98,6 +112,7 @@ async function systemFacts(session: InspectionSession): Promise<void> {
       supportedRefreshRatesHz: display.supportedRefreshRatesHz ?? [],
       hdrTypes: display.hdrTypes ?? [],
       diagonalInches: diagonal,
+      foldScreen: await currentFoldScreen(session),
     })
   );
 
@@ -135,17 +150,31 @@ async function systemFacts(session: InspectionSession): Promise<void> {
   );
 
   if (session.platform === 'android') {
-    const locks = await d.getLockSignals();
+    const locks = await d.getLockSignals([...LOCK_APP_PACKAGES]);
+    const activeAdmins = locks.activeAdmins ?? [];
+    const installedLockApps = locks.installedLockApps ?? [];
+    session.deviceSecure = locks.deviceSecure ?? null;
     session.setResult(
-      'lock_signals',
-      evaluateLockSignals({
+      'lock_finance',
+      evaluateLockFinance({
         supported: locks.supported,
-        activeAdmins: locks.activeAdmins ?? [],
+        activeAdmins,
         kioskApps: locks.kioskApps ?? null,
-        userRestrictions: locks.userRestrictions ?? {},
-        knownLenderPackages: locks.knownLenderPackages ?? [],
+        installedLockApps,
+        vendorProps: locks.vendorProps ?? {},
       })
     );
+    session.setResult(
+      'lock_management',
+      evaluateLockManagement({
+        supported: locks.supported,
+        activeAdmins,
+        installedLockApps,
+        userRestrictions: locks.userRestrictions ?? {},
+        organizationOwned: locks.organizationOwned ?? null,
+      })
+    );
+    session.setResult('lock_sim', evaluateLockSim({ feature: locks.telephony ?? info.features.telephony, simStates: locks.simStates ?? [] }));
   }
 }
 

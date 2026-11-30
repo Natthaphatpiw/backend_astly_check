@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { LOCK_APP_PACKAGES } from '@astly/shared';
+
 import { diagnostics, isDiagnosticsAvailable } from '../../modules/astly-diagnostics';
 import { useT } from '../i18n/language';
 import { Button, Card, Screen, Text } from '../ui/kit';
@@ -18,7 +20,8 @@ const PROBES: { name: string; run: () => Promise<unknown> }[] = [
   { name: 'getSensorList', run: () => diagnostics().getSensorList() },
   { name: 'getCameraList', run: () => diagnostics().getCameraList() },
   { name: 'getIntegritySignals', run: () => diagnostics().getIntegritySignals() },
-  { name: 'getLockSignals', run: () => diagnostics().getLockSignals() },
+  { name: 'getLockSignals', run: () => diagnostics().getLockSignals([...LOCK_APP_PACKAGES]) },
+  { name: 'getFoldState', run: () => diagnostics().getFoldState() },
   { name: 'getNfcState', run: () => diagnostics().getNfcState() },
   { name: 'getVibratorInfo', run: () => diagnostics().getVibratorInfo() },
   { name: 'scanBluetooth 5s', run: () => diagnostics().scanBluetooth({ durationMs: 5000 }) },

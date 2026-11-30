@@ -1,1 +1,28 @@
 @import "tailwindcss";
+
+/*
+ * The report palette as Tailwind colours (text-brand, bg-green-soft, border-line ...).
+ * Same values as REPORT_COLORS in packages/shared/src/report-html.ts, which the PDF uses, so a
+ * report looks the same on paper and on the web. lib/palette.test.ts fails when they drift apart.
+ */
+@theme {
+  --color-brand: #f25c20;
+  --color-brand-strong: #c2410c;
+  --color-brand-soft: #fff1e9;
+  --color-green: #00a651;
+  --color-green-strong: #007e55;
+  --color-green-soft: #e6f6ee;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
+  --color-fail: #c81e1e;
+  --color-fail-soft: #fdecec;
+  --color-ink: #111827;
+  --color-muted: #5b6472;
+  --color-line: #e3e6eb;
+  --color-surface: #f6f7f9;
+}
+
+body {
+  background: #ffffff;
+  color: var(--color-ink);
+}

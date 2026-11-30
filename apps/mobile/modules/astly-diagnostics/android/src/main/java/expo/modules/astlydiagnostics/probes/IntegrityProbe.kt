@@ -3,10 +3,12 @@ package expo.modules.astlydiagnostics.probes
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.OutcomeReceiver
 import android.os.UserManager
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -96,7 +98,52 @@ object IntegrityProbe {
     "no_usb_file_transfer"
   )
 
-  suspend fun locks(context: Context): Map<String, Any?> {
+  /**
+   * System properties in which a vendor publishes its financing-lock state. Samsung Knox Guard
+   * is the known one; whether an app may read it is up to the device's SELinux policy, so a
+   * missing key means "not readable", not "no lock".
+   */
+  private val vendorLockProperties = listOf(
+    "knox.kg.state",
+    "ro.boot.kg.state",
+    "ro.boot.kg",
+    "vendor.knox.kg.state"
+  )
+
+  private fun simStateName(state: Int): String = when (state) {
+    TelephonyManager.SIM_STATE_ABSENT -> "absent"
+    TelephonyManager.SIM_STATE_READY -> "ready"
+    TelephonyManager.SIM_STATE_PIN_REQUIRED -> "pin_required"
+    TelephonyManager.SIM_STATE_PUK_REQUIRED -> "puk_required"
+    TelephonyManager.SIM_STATE_NETWORK_LOCKED -> "network_locked"
+    TelephonyManager.SIM_STATE_NOT_READY -> "not_ready"
+    TelephonyManager.SIM_STATE_PERM_DISABLED -> "perm_disabled"
+    TelephonyManager.SIM_STATE_CARD_IO_ERROR -> "card_io_error"
+    TelephonyManager.SIM_STATE_CARD_RESTRICTED -> "card_restricted"
+    else -> "unknown"
+  }
+
+  /** State of every SIM slot. A carrier lock only shows once a SIM of another carrier is refused. */
+  private fun simStates(context: Context): List<String> {
+    val telephony = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return emptyList()
+    if (!context.hasFeature(PackageManager.FEATURE_TELEPHONY)) return emptyList()
+    val slots = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      telephony.activeModemCount
+    } else {
+      @Suppress("DEPRECATION")
+      telephony.phoneCount
+    }
+    return (0 until maxOf(1, slots)).map { slot ->
+      simStateName(runCatching { telephony.getSimState(slot) }.getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN))
+    }
+  }
+
+  /**
+   * `packages`: the catalogue of lock and management apps from TypeScript. Each one is also
+   * declared in the manifest `<queries>` (app.config.ts); without that Android 11+ answers
+   * "not installed" for every package.
+   */
+  suspend fun locks(context: Context, packages: List<String>): Map<String, Any?> {
     val policy = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
     val packageManager = context.packageManager
     val admins = (policy.activeAdmins ?: emptyList()).map { component ->
@@ -112,11 +159,26 @@ object IntegrityProbe {
       )
     }.distinctBy { it["packageName"] }
 
+    val installed = packages.distinct().mapNotNull { pkg ->
+      runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()?.let { info ->
+        mapOf(
+          "packageName" to pkg,
+          "label" to runCatching { packageManager.getApplicationLabel(info).toString() }.getOrNull(),
+          "enabled" to info.enabled
+        )
+      }
+    }
+
     val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
     val restrictions = restrictionNames.associateWith { name ->
       runCatching { userManager.hasUserRestriction(name) }.getOrDefault(false)
     }
     val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+    val organizationOwned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      runCatching { policy.isOrganizationOwnedDeviceWithManagedProfile }.getOrNull()
+    } else {
+      null
+    }
 
     return mapOf(
       "supported" to true,
@@ -124,7 +186,11 @@ object IntegrityProbe {
       "kioskApps" to kioskApps(context),
       "userRestrictions" to restrictions,
       "deviceSecure" to keyguard.isDeviceSecure,
-      "knownLenderPackages" to emptyList<String>()
+      "installedLockApps" to installed,
+      "vendorProps" to vendorLockProperties.mapNotNull { key -> SystemProps.get(key)?.let { key to it } }.toMap(),
+      "organizationOwned" to organizationOwned,
+      "telephony" to context.hasFeature(PackageManager.FEATURE_TELEPHONY),
+      "simStates" to simStates(context)
     )
   }
 

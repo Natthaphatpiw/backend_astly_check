@@ -68,7 +68,8 @@ class AstlyDiagnosticsModule : Module() {
 
     // Phase 0: integrity and lock signals ---------------------------------------------------
     AsyncFunction("getIntegritySignals") { IntegrityProbe.integrity(context) }
-    AsyncFunction("getLockSignals") Coroutine { -> IntegrityProbe.locks(context) }
+    AsyncFunction("getLockSignals") Coroutine { packages: List<String> -> IntegrityProbe.locks(context, packages) }
+    AsyncFunction("getFoldState") Coroutine { -> SensorProbe.foldState(context) }
 
     // Phase 1: audio, vibration, flashlight, sensors ------------------------------------------
     AsyncFunction("getAudioRouting") { AudioProbe.routing(context) }

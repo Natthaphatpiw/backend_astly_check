@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react';
+import { Check, Flashlight, Mic, Vibrate, Volume2 } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { evaluateGhostTouch } from '@astly/shared';
 
 import { useT } from '../../i18n/language';
 import type { StringKey } from '../../i18n/strings';
-import { Button, Card, StatusBadge, Text } from '../../ui/kit';
+import { Button, Card, Divider, Notice, StatusBadge, Text } from '../../ui/kit';
 import { useColors } from '../../ui/theme';
 import {
   applyCountChallenge,
@@ -80,48 +81,67 @@ export function TableStep({
       }}>
       <StepLayout
         chrome={chrome}
+        icon={Volume2}
         title={t('table_title')}
         body={t('table_body')}
         footer={
           phase === 'ready' ? (
             <>
-              <Button label={t('common_start')} onPress={start} />
-              <Button label={t('common_skip')} kind="ghost" onPress={onDone} />
+              <Button label={t('table_start')} icon={<Volume2 size={20} color={colors.onBrand} />} onPress={start} />
+              <Button label={t('table_skip')} kind="ghost" onPress={onDone} />
             </>
           ) : phase === 'done' ? (
             <Button label={t('common_continue')} onPress={onDone} />
           ) : null
         }>
+        {phase === 'ready' ? (
+          <Notice
+            icon={Volume2}
+            tone="warning"
+            title={t('table_notice_title')}
+            body={t('table_notice_body')}
+            points={[
+              { icon: Volume2, text: t('table_notice_sound') },
+              { icon: Mic, text: t('table_notice_mic') },
+              { icon: Vibrate, text: t('table_notice_vibrate') },
+              { icon: Flashlight, text: t('table_notice_torch') },
+            ]}
+          />
+        ) : null}
         {phase === 'countdown' ? (
-          <Card style={styles.center}>
-            <Text variant="title">{t('table_countdown', { n: count })}</Text>
+          <Card tone="warning" style={styles.center}>
+            <Text variant="display">{count}</Text>
+            <Text variant="heading">{t('table_countdown')}</Text>
           </Card>
         ) : null}
         {phase === 'running' ? (
-          <Card style={{ borderColor: colors.accent }}>
-            <Text variant="heading" color={colors.accent}>
+          <Card tone="brand">
+            <Text variant="heading" color={colors.brandStrong}>
               {t('table_running')}
             </Text>
           </Card>
         ) : null}
-        {phase !== 'ready'
-          ? ITEMS.map((item) => {
+        {phase !== 'ready' ? (
+          <Card style={{ gap: 0, paddingVertical: 6 }}>
+            {ITEMS.map((item, i) => {
               const state = items[item.id];
               const result = item.testId ? resultFrom(snapshot, item.testId) : undefined;
               return (
-                <View key={item.id} style={styles.item}>
-                  <Text style={{ flex: 1 }}>{t(item.label)}</Text>
-                  {state === 'running' ? <ActivityIndicator color={colors.accent} /> : null}
-                  {state === 'done' && phase === 'done' && result ? <StatusBadge result={result} compact /> : null}
-                  {state === 'done' && (phase !== 'done' || !result) ? (
-                    <Text variant="small" muted>
-                      {t('common_done')}
+                <View key={item.id}>
+                  {i > 0 ? <Divider /> : null}
+                  <View style={styles.item}>
+                    <Text style={{ flex: 1 }} muted={state == null}>
+                      {t(item.label)}
                     </Text>
-                  ) : null}
+                    {state === 'running' ? <ActivityIndicator color={colors.brand} /> : null}
+                    {state === 'done' && phase === 'done' && result ? <StatusBadge result={result} compact /> : null}
+                    {state === 'done' && (phase !== 'done' || !result) ? <Check size={18} color={colors.pass} /> : null}
+                  </View>
                 </View>
               );
-            })
-          : null}
+            })}
+          </Card>
+        ) : null}
       </StepLayout>
     </View>
   );
@@ -214,6 +234,7 @@ function SpeakTest({ onDone, chrome, session }: { onDone: () => void; chrome: St
   return (
     <StepLayout
       chrome={chrome}
+      icon={Mic}
       title={t('speak_title')}
       body={t('speak_body')}
       footer={
@@ -231,8 +252,9 @@ function SpeakTest({ onDone, chrome, session }: { onDone: () => void; chrome: St
           />
           <Button label={t('common_skip')} kind="ghost" disabled={busy} onPress={onDone} />
         </>
-      }
-    />
+      }>
+      <Notice icon={Mic} tone="warning" title={t('speak_notice_title')} body={t('speak_notice_body')} />
+    </StepLayout>
   );
 }
 
@@ -242,6 +264,7 @@ function TorchConfirm({ onDone, chrome, session }: { onDone: () => void; chrome:
   return (
     <StepLayout
       chrome={chrome}
+      icon={Flashlight}
       title={t('torch_title')}
       body={t('torch_body')}
       footer={
@@ -291,7 +314,11 @@ export function FallbackStep({ session, chrome, onDone, fallbacks }: StepProps &
   const [index, setIndex] = useState(0);
   const next = () => (index + 1 >= queue.length ? onDone() : setIndex(index + 1));
   const current = queue[index];
-  // The flow skips this step when phase 1 needed no fallback.
+  // The flow drops this step when phase 1 needed no fallback. Should it be reached with nothing
+  // to do anyway, move on rather than leave an empty screen.
+  useEffect(() => {
+    if (!current) onDone();
+  }, [current, onDone]);
   if (!current) return null;
 
   if (current === 'speaker' || current === 'earpiece') {
@@ -341,7 +368,7 @@ export function FallbackStep({ session, chrome, onDone, fallbacks }: StepProps &
 
 const styles = StyleSheet.create({
   center: { alignItems: 'center' },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   choice: { width: 64 },
 });
