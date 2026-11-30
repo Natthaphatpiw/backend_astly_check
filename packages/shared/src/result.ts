@@ -5,7 +5,8 @@ import { z } from 'zod';
  * NOT_TESTED: skipped, permission denied, or a prerequisite was missing (no SIM, not enrolled).
  * NOT_SUPPORTED: this model does not have the hardware (iPad earpiece, vibration motor, NFC).
  * INCONCLUSIVE: the test ran but the evidence cannot separate a fault from the environment
- * (no GPS fix indoors, no Bluetooth advertisers nearby).
+ * (no GPS fix indoors, no Bluetooth advertisers nearby), or the value was measured but there is
+ * no reference to judge it against yet (reason "no_reference").
  */
 export const TEST_STATUSES = [
   'PASS',
@@ -50,6 +51,8 @@ export type Metrics = z.infer<typeof MetricsSchema>;
 
 export const TestResultSchema = z.object({
   testId: z.string().min(1),
+  /** What the result is about when a test has several, such as one camera lens. */
+  subject: z.string().nullable().default(null),
   status: TestStatusSchema,
   source: ResultSourceSchema,
   confidence: ConfidenceSchema,
@@ -57,10 +60,14 @@ export const TestResultSchema = z.object({
   score: z.number().min(0).max(100).nullable(),
   metrics: MetricsSchema,
   /**
-   * False when the status was decided without a per-model reference profile.
-   * A PASS needs a reference; without one the report shows the raw values instead.
+   * True when a per-model reference profile was used. Checks whose verdict depends on what is
+   * normal for the model (benchmark speed, spec match, battery capacity, audio quality score)
+   * cannot PASS without one; functional checks against a physical reference (signal detected,
+   * gravity, checksum) can.
    */
   hasReference: z.boolean(),
+  /** Machine codes explaining the status, translated by the app and the report page. */
+  reasons: z.array(z.string()).default([]),
   measuredAt: z.iso.datetime(),
 });
 export type TestResult = z.infer<typeof TestResultSchema>;

@@ -1,107 +1,99 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { ChevronRight, History, Settings } from 'lucide-react-native';
+import { useCallback, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { TEST_CATALOG } from '@astly/shared';
+import { GRADE_TEXT, summarize, type InspectionReport } from '@astly/shared';
 
-import { getHardwareFacts, type HardwareFacts } from '../../modules/astly-diagnostics';
+import { isDiagnosticsAvailable } from '../../modules/astly-diagnostics';
+import { useLanguage, useT } from '../i18n/language';
+import type { StringKey } from '../i18n/strings';
+import { startSession } from '../inspection/session';
+import { listReports } from '../storage/reports';
+import { deviceTitle, formatDateTime } from '../ui/format';
+import { Button, Card, Screen, Text } from '../ui/kit';
+import { useColors } from '../ui/theme';
 
-// M0 smoke-test screen: proves that TypeScript reaches the Swift and Kotlin probes and that
-// the shared workspace package resolves. The real Home screen replaces it in M2.
+export default function Home() {
+  const t = useT();
+  const { language } = useLanguage();
+  const colors = useColors();
+  const router = useRouter();
+  const [latest, setLatest] = useState<InspectionReport | null>(null);
+  const available = isDiagnosticsAvailable();
 
-type ProbeState =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'done'; facts: HardwareFacts }
-  | { kind: 'error'; message: string };
+  useFocusEffect(
+    useCallback(() => {
+      void listReports().then((reports) => setLatest(reports[0] ?? null));
+    }, [])
+  );
 
-const palettes = {
-  light: { background: '#FFFFFF', text: '#111827', muted: '#6B7280', line: '#E5E7EB', accent: '#0F766E', error: '#B91C1C' },
-  dark: { background: '#0B0F14', text: '#F3F4F6', muted: '#9CA3AF', line: '#1F2937', accent: '#2DD4BF', error: '#F87171' },
-};
-
-function formatBytes(bytes: number | null): string {
-  if (bytes == null) {
-    return 'ไม่มีข้อมูล';
-  }
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
-
-function toRows(facts: HardwareFacts): [label: string, value: string][] {
-  return [
-    ['รหัสรุ่น', facts.modelIdentifier],
-    ['จำนวนคอร์', String(facts.processorCount)],
-    ['หน่วยความจำ', formatBytes(facts.totalMemoryBytes)],
-    ['ที่เก็บข้อมูล', formatBytes(facts.totalStorageBytes)],
-    ['ชิป', [facts.socManufacturer, facts.socModel].filter(Boolean).join(' ') || 'ไม่มีข้อมูล'],
-    ['Security patch', facts.securityPatch ?? 'ไม่มีข้อมูล'],
-    ['เครื่องจำลอง', facts.isEmulator ? 'ใช่' : 'ไม่ใช่'],
-  ];
-}
-
-export default function Index() {
-  const colors = palettes[useColorScheme() === 'dark' ? 'dark' : 'light'];
-  const [state, setState] = useState<ProbeState>({ kind: 'idle' });
-
-  async function readFacts() {
-    setState({ kind: 'loading' });
-    try {
-      setState({ kind: 'done', facts: await getHardwareFacts() });
-    } catch (error) {
-      setState({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-
+  const summary = latest ? summarize(latest.results) : null;
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.background }}
-      contentContainerStyle={styles.content}
-      contentInsetAdjustmentBehavior="automatic">
-      <Text style={[styles.heading, { color: colors.text }]}>ทดสอบการเชื่อมต่อ native module</Text>
-      <Text style={[styles.body, { color: colors.muted }]}>
-        รายการตรวจใน catalog: {TEST_CATALOG.length} รายการ
-      </Text>
-
-      <Pressable
-        accessibilityRole="button"
-        disabled={state.kind === 'loading'}
-        onPress={readFacts}
-        style={({ pressed }) => [
-          styles.button,
-          { backgroundColor: colors.accent, opacity: pressed || state.kind === 'loading' ? 0.6 : 1 },
-        ]}>
-        <Text style={[styles.buttonLabel, { color: colors.background }]}>
-          {state.kind === 'loading' ? 'กำลังอ่านค่า' : 'อ่านค่าจากเครื่อง'}
-        </Text>
-      </Pressable>
-
-      {state.kind === 'error' ? (
-        <Text style={[styles.body, { color: colors.error }]}>{state.message}</Text>
+    <Screen
+      footer={
+        <Button
+          label={t('home_start')}
+          disabled={!available}
+          onPress={() => {
+            startSession(null);
+            router.push('/inspect');
+          }}
+        />
+      }>
+      <Text variant="title">{t('home_title')}</Text>
+      <Text muted>{t('home_body')}</Text>
+      {!available ? (
+        <Card style={{ borderColor: colors.fail }}>
+          <Text color={colors.fail}>{t('home_no_module')}</Text>
+        </Card>
       ) : null}
-
-      {state.kind === 'done'
-        ? toRows(state.facts).map(([label, value]) => (
-            <View key={label} style={[styles.row, { borderBottomColor: colors.line }]}>
-              <Text style={[styles.body, { color: colors.muted }]}>{label}</Text>
-              <Text style={[styles.value, { color: colors.text }]}>{value}</Text>
+      <Card>
+        {([0, 1, 2, 3] as const).map((phase) => (
+          <View key={phase} style={styles.phase}>
+            <Text variant="label" color={colors.accent}>
+              {t(`phase_${phase}` as StringKey)}
+            </Text>
+            <Text variant="small" muted>
+              {t(`phase_${phase}_body` as StringKey)}
+            </Text>
+          </View>
+        ))}
+      </Card>
+      {latest && summary ? (
+        <Pressable onPress={() => router.push({ pathname: '/report/[id]', params: { id: latest.id } })}>
+          <Card>
+            <Text variant="label" muted>
+              {t('home_latest')}
+            </Text>
+            <View style={styles.latest}>
+              <View style={[styles.grade, { borderColor: colors.text }]}>
+                <Text variant="title">{summary.grade ?? '-'}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text variant="heading">{deviceTitle(latest)}</Text>
+                <Text variant="small" muted>
+                  {formatDateTime(latest.finishedAt ?? latest.createdAt, language)}
+                </Text>
+                <Text variant="small">{summary.grade ? GRADE_TEXT[summary.grade][language] : t('report_no_grade')}</Text>
+              </View>
+              <ChevronRight color={colors.muted} size={20} />
             </View>
-          ))
-        : null}
-    </ScrollView>
+          </Card>
+        </Pressable>
+      ) : null}
+      <View style={styles.links}>
+        <Button label={t('home_history')} kind="ghost" style={styles.flex} icon={<History size={18} color={colors.text} />} onPress={() => router.push('/history')} />
+        <Button label={t('home_settings')} kind="ghost" style={styles.flex} icon={<Settings size={18} color={colors.text} />} onPress={() => router.push('/settings')} />
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 20, gap: 12 },
-  heading: { fontSize: 20, fontWeight: '600' },
-  body: { fontSize: 15, lineHeight: 22 },
-  value: { fontSize: 15, lineHeight: 22, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
-  button: { marginTop: 8, paddingVertical: 14, borderRadius: 10, alignItems: 'center' },
-  buttonLabel: { fontSize: 16, fontWeight: '600' },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 16,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
+  phase: { gap: 2 },
+  latest: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  grade: { width: 52, height: 52, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  links: { flexDirection: 'row', gap: 10 },
+  flex: { flex: 1 },
 });

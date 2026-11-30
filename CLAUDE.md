@@ -8,7 +8,8 @@ The approved plan, with the test method for every item and milestones M0–M10, 
 - `apps/mobile` — Expo SDK 58 app. Screens are routes in `src/app/`. See `apps/mobile/AGENTS.md`.
 - `apps/mobile/modules/astly-diagnostics` — the only native code: Swift and Kotlin probes behind one TypeScript contract.
 - `apps/server` — Next.js 16 on Vercel: API under `app/api/v1/`, public report page, second-device capture page. See `apps/server/AGENTS.md`.
-- `packages/shared` — zod schemas, the test catalogue and scoring rules, used by both apps.
+- `packages/shared` — zod schemas, the test catalogue, the scoring rules (`rules.ts`, the only place a status is decided), report wording in Thai and English, and the report HTML, used by both apps.
+- `packages/analysis` — signal and image analysis of raw probe recordings (FFT, sweep correlation, distortion, sharpness, dark spots, motion consistency). Runs in Hermes on the phone and in vitest on Node.
 - `supabase/migrations` — Postgres schema. RLS denies everything; only the server talks to the database.
 
 ## Rules
@@ -21,7 +22,8 @@ The approved plan, with the test method for every item and milestones M0–M10, 
 - An inspection must complete with no network. Work that needs the server (LLM, IMEI lookups) runs afterwards and fills the report in later.
 - The LLM never decides a measured test. It may add a WARNING; it never grants PASS.
 - A result that could not be measured is NOT_TESTED, NOT_SUPPORTED or INCONCLUSIVE. Never a guessed PASS, and never a hardware FAIL for an environmental cause.
-- A PASS needs a reference profile for the model. Without one, report the raw values.
+- A PASS that depends on what is normal for the model (benchmark speed, spec match, battery capacity, audio quality score) needs a reference profile for that model. Without one, report the raw values with reason `no_reference`. Functional checks against a physical reference (signal detected, gravity, checksum, a tag read) may PASS without one.
+- Finding no lock or tampering signal on the device is never a PASS.
 - Secrets stay on the server. Nothing secret in `EXPO_PUBLIC_*`; the OpenAI key is never in the app.
 - Every server environment variable is listed in `apps/server/.env.example`; add it there when code starts reading one. Real values live in `apps/server/.env.local` and in Vercel, never in git.
 - The app never queries Supabase tables directly. It signs in anonymously and calls the API.
